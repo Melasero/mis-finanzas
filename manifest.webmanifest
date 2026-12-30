@@ -1,7 +1,7 @@
 {
   "name": "Mis Finanzas",
   "short_name": "Mis Finanzas",
-  "description": "Controla tus gastos, deudas y ahorro desde tu celular.",
+  "description": "Controla tus gastos, deudas y ahorro, y registra tus entrenos desde tu celular.",
   "lang": "es-PE",
   "id": "./",
   "start_url": "./",
@@ -11,7 +11,8 @@
   "background_color": "#f6f1e6",
   "theme_color": "#1d6a50",
   "shortcuts": [
-    { "name": "Anotar gasto", "short_name": "Anotar gasto", "url": "./?anotar", "icons": [{ "src": "icon-192.png", "sizes": "192x192", "type": "image/png" }] }
+    { "name": "Anotar gasto", "short_name": "Anotar gasto", "url": "./?anotar", "icons": [{ "src": "icon-192.png", "sizes": "192x192", "type": "image/png" }] },
+    { "name": "Entrenar", "short_name": "Entrenar", "url": "./?entrenar", "icons": [{ "src": "icon-192.png", "sizes": "192x192", "type": "image/png" }] }
   ],
   "icons": [
     { "src": "icon-192.png", "sizes": "192x192", "type": "image/png" },

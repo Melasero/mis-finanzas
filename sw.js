@@ -1,7 +1,8 @@
 // Al publicar cambios, sube VERSION: así el celular descarga la app nueva.
-const VERSION = 1;
+const VERSION = 7;
 const CACHE = 'misfinanzas-' + VERSION;
 const ARCHIVOS = ['./', 'index.html', 'estilos.css', 'app.js', 'finanzas.js', 'manifest.webmanifest',
+  'gym.css', 'gym-vista.js', 'gym.js', 'ejercicios.js', 'mapa.js',
   'icon-192.png', 'icon-512.png', 'icon-maskable-512.png'];
 
 self.addEventListener('install', ev => {

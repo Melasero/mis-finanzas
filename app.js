@@ -3,13 +3,15 @@ import {
   parsearMonto, saldoMeta, diasEntre, sumarDias, cuadreVigente, repartoCuota, soloMinimos,
   dineroExtra, frecuentes,
 } from './finanzas.js';
+import { crearGimnasio } from './gym-vista.js';
+import { validarGym } from './gym.js';
 
 const CLAVE = 'misfinanzas';
 const CATEGORIAS = {
   cafe: ['☕', 'Café y snacks', true], delivery: ['🛵', 'Delivery', true], taxi: ['🚕', 'Taxi', true],
   antojos: ['🍩', 'Antojos', true], suscripciones: ['📺', 'Suscripciones', true], vicios: ['🍺', 'Cigarros y alcohol', true],
   mercado: ['🛒', 'Mercado', false], transporte: ['🚌', 'Transporte', false], salud: ['💊', 'Salud', false],
-  casa: ['🏠', 'Casa', false], ropa: ['👕', 'Ropa', false], otros: ['📦', 'Otros', false],
+  casa: ['🏠', 'Casa', false], ropa: ['👕', 'Ropa', false], gym: ['🏋️', 'Gimnasio', false], otros: ['📦', 'Otros', false],
 };
 const TIPOS = { tarjeta: 'Tarjeta de crédito', prestamo: 'Préstamo bancario', personal: 'Familiar o amigo', tienda: 'Tienda o app' };
 
@@ -179,7 +181,7 @@ const barra = (valor, max, etiqueta, alerta) =>
   h('progress', { max: max || 1, value: Math.min(valor, max || 1), 'aria-label': etiqueta, class: alerta ? 'alerta' : null });
 
 // ---------- anotar ----------
-function hojaMovimiento(mov) {
+function hojaMovimiento(mov, sugerida) {
   let tipo = mov?.tipo ?? 'gasto';
   const hoy = fechaHoy();
   const monto = h('input', { id: 'c-monto', class: 'monto dinero', inputmode: 'decimal', autocomplete: 'off', placeholder: '0.00', value: mov ? texto(mov.monto) : '', autofocus: true });
@@ -228,8 +230,8 @@ function hojaMovimiento(mov) {
         repetidos.map(f => h('button', { type: 'button', onclick: () => guardar(f.categoria, f) },
           `${CATEGORIAS[f.categoria][0]} ${CATEGORIAS[f.categoria][1]} · ${soles(f.monto)}`))),
       esGasto && h('div', { class: 'categorias', role: 'group', 'aria-label': 'Toca una categoría para guardar' },
-        Object.entries(CATEGORIAS).map(([k, [icono, nombre]]) => h('button', {
-          type: 'button', 'aria-current': mov?.categoria === k ? 'true' : null, onclick: () => guardar(k),
+        Object.entries(CATEGORIAS).sort(([a], [b]) => (b === sugerida) - (a === sugerida)).map(([k, [icono, nombre]]) => h('button', {
+          type: 'button', 'aria-current': (mov?.categoria ?? sugerida) === k ? 'true' : null, onclick: () => guardar(k),
         }, h('span', { 'aria-hidden': 'true' }, icono), nombre))),
       h('details', {},
         h('summary', {}, esGasto ? 'Más opciones (nota, hormiga)' : 'Agregar una nota'),
@@ -305,16 +307,19 @@ function vistaInicio() {
   const pagos = proximosPagos(estado, hoy);
   const { ocultar } = estado.ajustes;
   return [
-    h('div', { class: 'fila' }, h('h1', {}, 'Mis Finanzas'), h('button', {
-      type: 'button', 'aria-pressed': String(ocultar), 'aria-label': ocultar ? 'Mostrar montos' : 'Ocultar montos',
-      onclick: () => cambiar(e => { e.ajustes.ocultar = !ocultar; }),
-    }, ocultar ? '🙈' : '👁️')),
-    hayDatos && desdeCopia && diasEntre(desdeCopia, hoy) >= 14 && h('section', { class: 'tarjeta' },
+    h('div', { class: 'fila' }, h('h1', {}, 'Mis Finanzas'), h('div', {},
+      h('button', { type: 'button', onclick: gym.entrar }, 'Gimnasio'), ' ',
+      h('button', {
+        type: 'button', 'aria-pressed': String(ocultar), 'aria-label': ocultar ? 'Mostrar montos' : 'Ocultar montos',
+        onclick: () => cambiar(e => { e.ajustes.ocultar = !ocultar; }),
+      }, ocultar ? '🙈' : '👁️'))),
+    (hayDatos || gym.tieneDatos()) && desdeCopia && diasEntre(desdeCopia, hoy) >= 14 && h('section', { class: 'tarjeta' },
       h('p', {}, 'Hace rato que no guardas una copia. Si pierdes el celular, pierdes tus datos.'),
       h('button', { type: 'button', onclick: guardarCopia }, 'Guardar copia')),
     principal,
     h('button', { type: 'button', class: 'enlace', onclick: () => abrirHoja('Ajustar con mi dinero real', formCuadre('Guardar', () => { cerrarHoja(); toast('Ajustado con tu dinero real'); })) },
       '¿No cuadra? Ajustar con mi dinero real'),
+    gym.tarjetaInicio(),
     pagos.length > 0 && h('section', { class: 'tarjeta' + (pagos.some(p => p.vencido) ? ' ojo' : '') },
       h('h2', {}, 'Próximos pagos'),
       h('ul', { class: 'lista' }, pagos.map(p => h('li', {}, h('button', { type: 'button', class: 'fila', onclick: () => hojaPago(p.id) },
@@ -686,7 +691,8 @@ function descargar(nombre, contenido) {
 
 async function guardarCopia() {
   const nombre = `mis-finanzas-${fechaHoy()}.json`;
-  const contenido = JSON.stringify({ ...estado, ultimaCopia: fechaHoy() });
+  const delGym = gym.paraCopia(); // null si sus datos están dañados
+  const contenido = JSON.stringify({ ...estado, ultimaCopia: fechaHoy(), gym: delGym ?? undefined });
   const archivo = new File([contenido], nombre, { type: 'application/json' });
   let compartido = false;
   if (navigator.canShare?.({ files: [archivo] })) {
@@ -700,23 +706,33 @@ async function guardarCopia() {
   if (!compartido) descargar(nombre, contenido);
   cambiar(e => { e.ultimaCopia = fechaHoy(); });
   toast(compartido ? 'Copia enviada' : 'Copia guardada en Descargas');
+  if (!delGym) avisar('La copia NO incluye el gimnasio porque sus datos están dañados.');
 }
 
 async function restaurar(input) {
   const archivo = input.files[0];
   input.value = '';
   if (!archivo) return;
-  let copia;
+  let copia, delGym;
+  // Las dos partes se validan antes de escribir nada.
   try {
-    if (archivo.size > 5e6) throw new Error('muy grande');
-    copia = validar(JSON.parse(await archivo.text()));
+    if (archivo.size > 1e7) throw new Error('muy grande');
+    const datos = JSON.parse(await archivo.text());
+    copia = validar(datos);
+    delGym = datos.gym === undefined ? null : validarGym(datos.gym);
   } catch {
     avisar('Ese archivo no es una copia válida de Mis Finanzas. No cambié nada.');
     return;
   }
   if (!confirm('¿Reemplazar todo lo que tienes ahora con esta copia?')) return;
   try {
+    const anterior = localStorage.getItem(CLAVE);
     localStorage.setItem(CLAVE, JSON.stringify(copia));
+    if (delGym && !gym.restaurar(delGym)) {
+      if (anterior === null) localStorage.removeItem(CLAVE);
+      else localStorage.setItem(CLAVE, anterior);
+      throw new Error('sin espacio');
+    }
   } catch {
     avisar('No se pudo restaurar: no hay espacio para guardar.');
     return;
@@ -734,8 +750,12 @@ const campoRestaurar = () => [
 ];
 
 function borrarTodo() {
-  if (!confirm('¿Borrar TODOS tus datos de este celular? No se puede deshacer.')) return;
+  // Desde la pantalla de datos dañados solo se borra finanzas: el gimnasio está sano.
+  const todo = !danado;
+  if (!confirm(todo ? '¿Borrar TODOS tus datos de este celular, finanzas y gimnasio? No se puede deshacer.'
+    : '¿Borrar tus finanzas y empezar de cero? El gimnasio se queda. No se puede deshacer.')) return;
   localStorage.removeItem(CLAVE);
+  if (todo) gym.borrar();
   estado = vacio();
   danado = null;
   vista = 'inicio';
@@ -813,6 +833,16 @@ function vistaDanado() {
   ];
 }
 
+// ---------- gimnasio ----------
+let seccion = 'finanzas';
+const gym = crearGimnasio({
+  h, $, abrirHoja, cerrarHoja, toast, avisar, formulario, campo, selector, soles, fechaHoy, verFecha,
+  plural, nuevoId, descargar, repintar: render,
+  finanzas: () => estado,
+  anotarGasto: () => hojaMovimiento(null, 'gym'),
+  mostrar: destino => { seccion = destino; render(); scrollTo(0, 0); },
+});
+
 // ---------- pantalla ----------
 const VISTAS = { inicio: vistaInicio, deudas: vistaDeudas, ahorro: vistaAhorro, ajustes: vistaAjustes };
 let recalcular = null;
@@ -821,9 +851,11 @@ function render() {
   document.body.classList.toggle('oculto', estado.ajustes.ocultar);
   if (recalcular) return recalcular();
   const bienvenida = !danado && !estado.bienvenida;
-  const fn = danado ? vistaDanado : bienvenida ? vistaBienvenida : VISTAS[vista];
+  const enGym = seccion === 'gym' && !danado && !bienvenida;
+  const fn = danado ? vistaDanado : bienvenida ? vistaBienvenida : enGym ? gym.vista : VISTAS[vista];
   $('#vista').replaceChildren(...[fn()].flat(3).filter(Boolean));
-  $('#barra').hidden = Boolean(danado) || bienvenida;
+  gym.marco(enGym);
+  $('#barra').hidden = Boolean(danado) || bienvenida || enGym;
   for (const b of document.querySelectorAll('[data-vista]')) {
     if (b.dataset.vista === vista) b.setAttribute('aria-current', 'page');
     else b.removeAttribute('aria-current');
@@ -841,14 +873,22 @@ $('#mas').addEventListener('click', () => hojaMovimiento());
 
 if (history.state?.hoja) history.replaceState(null, '');
 cargar();
+gym.cargar();
 render();
+// Al recargar a mitad de un entreno se vuelve a él.
+if (history.state?.entreno && !danado && estado.bienvenida) gym.abrirEntreno();
+// Acceso directo "Entrenar" del icono.
+if (new URLSearchParams(location.search).has('entrenar')) {
+  history.replaceState(null, '', location.pathname);
+  if (!danado && estado.bienvenida) gym.entrar();
+}
 // Acceso directo "Anotar gasto" del icono.
 if (new URLSearchParams(location.search).has('anotar')) {
   history.replaceState(null, '', location.pathname);
   if (!danado && estado.bienvenida) hojaMovimiento();
 }
 navigator.storage?.persist?.();
-addEventListener('storage', () => { cargar(); render(); });
+addEventListener('storage', () => { cargar(); gym.cargar(); render(); });
 
 if ('serviceWorker' in navigator) {
   // Cuando llega una versión nueva se recarga, sin cortar lo que se esté escribiendo.
