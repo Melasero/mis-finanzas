@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="es-PE">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#f6f1e6" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#131916" media="(prefers-color-scheme: dark)">
+  <title>Mis Finanzas</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icon-192.png">
+  <link rel="stylesheet" href="estilos.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <div id="avisos" role="alert"></div>
+  <main id="vista"><noscript>Activa JavaScript para usar la app.</noscript></main>
+
+  <nav id="barra" aria-label="Secciones" hidden>
+    <button type="button" data-vista="inicio"><span aria-hidden="true">🏠</span>Inicio</button>
+    <button type="button" data-vista="deudas"><span aria-hidden="true">💳</span>Deudas</button>
+    <button type="button" id="mas" aria-label="Anotar gasto">+</button>
+    <button type="button" data-vista="ahorro"><span aria-hidden="true">🐷</span>Ahorro</button>
+    <button type="button" data-vista="ajustes"><span aria-hidden="true">⚙️</span>Ajustes</button>
+  </nav>
+
+  <dialog id="hoja" aria-labelledby="hoja-titulo">
+    <header>
+      <h2 id="hoja-titulo"></h2>
+      <button type="button" id="cerrar" aria-label="Cerrar">✕</button>
+    </header>
+    <div id="hoja-cuerpo"></div>
+  </dialog>
+
+  <div id="toast" role="status"></div>
+</body>
+</html>
