@@ -519,7 +519,7 @@ export function crearGimnasio({
       ];
     }
     return [
-      cabecera('Gimnasio', chipRacha()),
+      cabecera('Entreno', chipRacha()),
       !conPerfil() && !luego() && h('section', { class: 'tarjeta azulada' },
         h('h2', {}, 'Tus datos para los rangos'),
         h('p', { class: 'suave' }, 'Con tu sexo y peso corporal calculo tus rangos de fuerza; puedes entrenar sin ellos.'),
@@ -1263,7 +1263,7 @@ export function crearGimnasio({
       if (gym.sesiones.length) linea += ` · racha de ${plural(racha(gym, hoy), 'semana', 'semanas')}`;
     }
     return h('button', { type: 'button', class: 'mosaico-gym', onclick: gym.activa ? abrirEntreno : entrar },
-      foto('gimnasio', 'fondo'), h('strong', {}, 'Gimnasio'), h('span', {}, linea),
+      foto('gimnasio', 'fondo'), h('strong', {}, 'Entreno'), h('span', {}, linea),
       h('span', { class: 'ir' }, gym.activa ? 'Entreno en curso · Volver' : 'Abrir'));
   }
 

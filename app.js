@@ -1005,7 +1005,7 @@ function vistaDanado() {
 // ---------- gimnasio y bot ----------
 let seccion = 'finanzas'; // área de arriba: finanzas, bot o gym
 const listo = () => !danado && estado.bienvenida;
-const enBot = () => !danado && seccion === 'bot'; // el bot no necesita la bienvenida de finanzas
+const areaActual = () => (danado ? 'finanzas' : seccion); // bot y entreno no necesitan la bienvenida de finanzas
 function mostrar(destino) {
   const entra = destino === 'bot' && seccion !== 'bot';
   seccion = destino;
@@ -1023,7 +1023,7 @@ const gym = crearGimnasio({
 const bot = crearBot({
   h, $, abrirHoja, cerrarHoja, toast, formulario, campo, plural, repintar: render, mostrar,
   oculto: () => estado.ajustes.ocultar,
-  visible: () => (enBot() ? 'bot' : listo() && seccion === 'finanzas' && vista === 'inicio' ? 'inicio' : null),
+  visible: () => (areaActual() === 'bot' ? 'bot' : listo() && seccion === 'finanzas' && vista === 'inicio' ? 'inicio' : null),
 });
 
 // ---------- pantalla ----------
@@ -1035,8 +1035,8 @@ const alternarOjo = () => cambiar(e => { e.ajustes.ocultar = !e.ajustes.ocultar;
 function render() {
   const { ocultar } = estado.ajustes;
   document.body.classList.toggle('oculto', ocultar);
-  const bienvenida = !danado && !estado.bienvenida && !enBot();
-  const area = listo() || enBot() ? seccion : 'finanzas';
+  const area = areaActual();
+  const bienvenida = !danado && !estado.bienvenida && area === 'finanzas';
   const fn = danado ? vistaDanado : bienvenida ? vistaBienvenida : area === 'gym' ? gym.vista : area === 'bot' ? bot.vista : VISTAS[vista];
   const main = $('#vista');
   const carrusel = $('.pagos')?.scrollLeft;
@@ -1051,7 +1051,6 @@ function render() {
   }
   gym.marco(area === 'gym');
   $('#areas').hidden = Boolean(danado);
-  $('[data-area=gym]').hidden = !listo();
   $('#barra').hidden = !listo() || area !== 'finanzas';
   $('#ojo').setAttribute('aria-pressed', String(ocultar));
   $('#ojo').setAttribute('aria-label', ocultar ? 'Mostrar montos' : 'Ocultar montos');
@@ -1083,11 +1082,11 @@ gym.cargar();
 bot.cargar();
 render();
 // Al recargar a mitad de un entreno se vuelve a él.
-if (history.state?.entreno && !danado && estado.bienvenida) gym.abrirEntreno();
+if (history.state?.entreno && !danado) gym.abrirEntreno();
 // Acceso directo "Entrenar" del icono.
 if (new URLSearchParams(location.search).has('entrenar')) {
   history.replaceState(null, '', location.pathname);
-  if (!danado && estado.bienvenida) gym.entrar();
+  if (!danado) gym.entrar();
 }
 // Acceso directo "Anotar gasto" del icono.
 if (new URLSearchParams(location.search).has('anotar')) {
