@@ -515,7 +515,7 @@ export function crearBot({ h, $, abrirHoja, cerrarHoja, toast, formulario, campo
     return modulo('Mis cuentas', h('ul', { class: 'bot-lista' },
       fila('cuenta-alpaca', ALPACA, 'Alpaca', 'Depositar, retirar y ver tu cuenta'),
       fila('cuenta-etoro', 'https://www.etoro.com/', 'eToro', 'Abrir tu cuenta'),
-      navigator.userAgent.includes('Android') && fila('cuenta-yape', 'intent://#Intent;package=com.bcp.innovacxion.yapeapp;end', 'Yape', 'Abrir la app')));
+      navigator.userAgent.includes('Android') && fila('cuenta-yape', 'intent://yape.com.pe/#Intent;scheme=yape;package=com.bcp.innovacxion.yapeapp;end', 'Yape', 'Abrir la app')));
   }
 
   function posiciones(d) {
