@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { validarEnlace, validarRespuesta, conservar, resumen, ordenarBots, hace, tapar, camino, gestoBot } from './bot-vista.js';
+import { validarEnlace, validarRespuesta, conservar, resumen, ordenarBots, hace, tapar, camino, gestoBot, validarNoticias } from './bot-vista.js';
 
 const TOKEN = 'token_inventado-de_prueba_123456';
 
@@ -109,4 +109,24 @@ test('la chica duerme sin datos o parado y se preocupa con un problema', () => {
   assert.equal(gestoBot('rojo', { error: null, estado: 'parado' }), 'dormida');
   assert.equal(gestoBot('rojo', { error: 'x' }), 'preocupada');
   assert.equal(gestoBot('ambar', { error: null, estado: 'freno' }), 'preocupada');
+});
+
+test('las noticias se validan: solo enlaces de Google Noticias y con límites', () => {
+  const n = (c = {}) => ({ titulo: 'Sube', fuente: 'Diario', enlace: 'https://news.google.com/rss/articles/abc', fecha: 100, simbolo: 'NVDA', nombre: 'Nvidia', tema: 'otro', ...c });
+  const r = validarNoticias({
+    version: 1, momento: 1, error: null, noticias: [
+      n(), n({ fecha: 200, tema: 'chisme', titulo: '<img src=x>' }), null,
+      n({ enlace: 'http://news.google.com/a' }), n({ enlace: 'https://news.google.com.malo.com/a' }),
+      n({ enlace: 'https://yo@news.google.com/a' }), n({ enlace: 'javascript:alert(1)' }), n({ enlace: `https://news.google.com/${'a'.repeat(2000)}` }),
+      n({ titulo: 'x'.repeat(601) }), n({ fecha: 'ayer' }),
+    ],
+    movimientos: [{ nombre: 'Apple', cambio: 0.01, fuerte: false }, { nombre: 'Tesla', cambio: -0.06, fuerte: true }, { nombre: 'Meta', cambio: '1' }],
+  });
+  assert.deepEqual(r.noticias.map(x => [x.fecha, x.tema, x.titulo]), [[200, 'otro', '<img src=x>'], [100, 'otro', 'Sube']]);
+  assert.deepEqual(r.movimientos.map(m => m.nombre), ['Tesla', 'Apple']);
+  const vacio = { version: 1, momento: 1, noticias: [], movimientos: [], error: 'Cargando las noticias…' };
+  assert.equal(validarNoticias(vacio).error, 'Cargando las noticias…');
+  for (const raro of [null, {}, { ...vacio, version: 2 }, { ...vacio, noticias: Array(51).fill(n()) }, { ...vacio, movimientos: {} }]) {
+    assert.throws(() => validarNoticias(raro));
+  }
 });

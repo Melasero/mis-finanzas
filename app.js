@@ -7,6 +7,7 @@ import { leerArchivo, interpretar } from './importar.js';
 import { icono } from './iconos.js';
 import { curva, anillo, barras } from './graficas.js';
 import { crearBot } from './bot-vista.js';
+import { crearJuego } from './juego-vista.js';
 import { crearGimnasio } from './gym-vista.js';
 import { validarGym } from './gym.js';
 
@@ -1131,7 +1132,7 @@ function mostrar(destino) {
   seccion = destino;
   render();
   scrollTo(0, 0);
-  if (entra && !danado) bot.entrar();
+  if (entra && !danado && apartado === 'bots') bot.entrar();
 }
 const gym = crearGimnasio({
   h, $, abrirHoja, cerrarHoja, toast, avisar, formulario, campo, selector, soles, fechaHoy, verFecha,
@@ -1141,10 +1142,30 @@ const gym = crearGimnasio({
   chica, mostrar,
 });
 const bot = crearBot({
-  h, $, abrirHoja, cerrarHoja, toast, formulario, campo, plural, repintar: render, chica, mostrar,
+  h, $, abrirHoja, cerrarHoja, toast, formulario, campo, plural, repintar: render, chica,
+  // lo que abre el bot (mosaico, enlace del panel) siempre va a «Mis bots»
+  mostrar: destino => { apartado = 'bots'; mostrar(destino); },
   oculto: () => estado.ajustes.ocultar,
-  visible: () => (areaActual() === 'bot' ? 'bot' : listo() && seccion === 'finanzas' && vista === 'inicio' ? 'inicio' : null),
+  visible: () => (areaActual() === 'bot' ? (apartado === 'bots' ? 'bot' : null) : listo() && seccion === 'finanzas' && vista === 'inicio' ? 'inicio' : null),
 });
+
+// El área Bot tiene dos apartados: los bots de verdad y la Arena, un juego con dinero ficticio.
+let apartado = 'bots';
+const juego = crearJuego({ h, $, abrirHoja, cerrarHoja, toast, chica, visible: () => areaActual() === 'bot' && apartado === 'arena' });
+function cambiarApartado(destino) {
+  apartado = destino;
+  render();
+  scrollTo(0, 0);
+  $(`[data-apartado="${destino}"]`)?.focus({ preventScroll: true });
+  if (destino === 'bots') bot.entrar();
+}
+const vistaBot = () => [
+  h('div', { class: 'pestanas segmento apartados', role: 'group', 'aria-label': 'Apartado' },
+    [['bots', 'Mis bots'], ['arena', 'Arena']].map(([id, rotulo]) => h('button', {
+      type: 'button', 'aria-pressed': String(apartado === id), 'data-apartado': id, onclick: () => cambiarApartado(id),
+    }, rotulo))),
+  apartado === 'arena' ? juego.vista() : bot.vista(),
+];
 
 // ---------- pantalla ----------
 const VISTAS = { inicio: vistaInicio, deudas: vistaDeudas, ahorro: vistaAhorro, ajustes: vistaAjustes };
@@ -1157,7 +1178,7 @@ function render() {
   document.body.classList.toggle('oculto', ocultar);
   const area = areaActual();
   const bienvenida = !danado && !estado.bienvenida && area === 'finanzas';
-  const fn = danado ? vistaDanado : bienvenida ? vistaBienvenida : area === 'gym' ? gym.vista : area === 'bot' ? bot.vista : VISTAS[vista];
+  const fn = danado ? vistaDanado : bienvenida ? vistaBienvenida : area === 'gym' ? gym.vista : area === 'bot' ? vistaBot : VISTAS[vista];
   const main = $('#vista');
   const carrusel = $('.pagos')?.scrollLeft;
   main.replaceChildren(...[fn()].flat(3).filter(Boolean));
@@ -1220,7 +1241,7 @@ if (new URLSearchParams(location.search).has('anotar')) {
 }
 if (enlaceBot !== null) bot.conectar(enlaceBot);
 navigator.storage?.persist?.();
-addEventListener('storage', () => { cargar(); gym.cargar(); bot.cargar(); render(); });
+addEventListener('storage', () => { cargar(); gym.cargar(); bot.cargar(); juego.cargar(); render(); });
 
 if ('serviceWorker' in navigator) {
   // Cuando llega una versión nueva se recarga, sin cortar lo que se esté escribiendo.

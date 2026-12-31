@@ -101,6 +101,21 @@ button.principal.bot-parar { background: var(--rojo); border-color: var(--rojo);
 @keyframes bot-late { to { opacity: .45; } }
 @media (prefers-reduced-motion: reduce) { .bot-esqueleto span { animation: none; } }
 
+.bot .bot-movimientos { display: flex; gap: 8px; overflow-x: auto; margin: 8px 0; padding-bottom: 6px; }
+.bot-movimientos li { display: flex; flex-direction: column; flex: none; gap: 2px; padding: 8px 12px; border: 1px solid transparent; border-radius: 16px; background: var(--hoja); font-size: .8rem; }
+.bot-movimientos li.fuerte { border-color: var(--mostaza); background: var(--mostaza-fondo); }
+.bot-movimientos strong { font-size: .95rem; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.bot-titular { color: inherit; text-decoration: none; overflow-wrap: anywhere; }
+.bot-titular .bot-icono { width: 16px; height: 16px; color: var(--suave); }
+.bot-tres { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+.bot-fila .bot-tres + .suave { margin-top: 4px; }
+.bot-tema { display: inline-block; margin-left: 6px; padding: 1px 8px; border-radius: 999px; background: var(--chip); }
+.bot-nota { font-size: .75rem; }
+.bot-noticias .enlace { min-height: 44px; }
+.bot-filtros { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+.bot-filtros button { min-height: 44px; padding: 6px 14px; border-radius: 999px; font-size: .85rem; }
+.bot-filtros button[aria-pressed="true"] { background: var(--verde); border-color: var(--verde); color: var(--sobre-verde); }
+
 .bot.entra { animation: bot-entra .22s ease-out; }
 @keyframes bot-entra { from { opacity: 0; transform: translateY(8px); } }
 @media (prefers-reduced-motion: reduce) { .bot.entra { animation: none; } }

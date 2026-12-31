@@ -9,6 +9,8 @@ const PRONTO = 4000, INTENTOS = 5; // mientras un bot responde «Cargando…»
 const CADA = 15000;
 const TOPE = 500_000; // caracteres; la respuesta real pesa unas decenas de miles
 const ALPACA = 'https://app.alpaca.markets/';
+const CADA_NOTICIAS = 900_000, PRONTO_NOTICIAS = 5000;
+const TEMAS = ['resultados', 'directivos', 'demandas/reguladores', 'compras y alianzas', 'economía', 'otro'];
 
 // ---------- funciones puras ----------
 export function validarEnlace(texto) {
@@ -79,6 +81,30 @@ export function validarRespuesta(crudo) {
   const bots = lista(objeto(crudo).bots, 2, validarBot);
   if (!bots.length || new Set(bots.map(b => b.id)).size !== bots.length) mal();
   return { bots };
+}
+
+// Noticias: texto de internet. Lo que no cuadra se descarta, titular por titular.
+function enlaceNoticia(v) {
+  if (typeof v !== 'string' || v.length > 2000) return mal();
+  const u = new URL(v);
+  return u.protocol === 'https:' && u.host === 'news.google.com' && !u.username && !u.password ? u.href : mal();
+}
+const corto = (v, max) => (typeof v === 'string' && v && v.length <= max ? v : mal());
+
+export function validarNoticias(crudo) {
+  const r = objeto(crudo);
+  if (r.version !== 1) mal();
+  const cada = (v, max, f) => lista(v, max, x => { try { return f(objeto(x)); } catch { return null; } }).filter(Boolean);
+  return {
+    momento: numero(r.momento),
+    noticias: cada(r.noticias, 50, n => ({
+      titulo: corto(n.titulo, 600), fuente: corto(n.fuente, 100), enlace: enlaceNoticia(n.enlace),
+      fecha: numero(n.fecha), nombre: corto(n.nombre, 40), tema: TEMAS.includes(n.tema) ? n.tema : 'otro',
+    })).sort((a, b) => b.fecha - a.fecha),
+    movimientos: cada(r.movimientos, 30, m => ({ nombre: corto(m.nombre, 40), cambio: numero(m.cambio), fuerte: logico(m.fuerte) }))
+      .sort((a, b) => Math.abs(b.cambio) - Math.abs(a.cambio)),
+    error: quiza(r.error, cadena),
+  };
 }
 
 // «Cargando…» llega como error, pero no es una falla.
@@ -187,6 +213,8 @@ export function crearBot({ h, $, abrirHoja, cerrarHoja, toast, formulario, campo
   let pintado = '';
   let atrasados = false;    // algún bot sigue cargando en la PC
   let intentos = 0, reloj = 0, intento = 0;
+  let mercado = null;       // { url, datos }: las noticias no se guardan en el celular
+  let pidiendoNoticias = null, proximasNoticias = 0, intentosNoticias = 0, relojNoticias = 0;
 
   const dinero = n => (oculto() ? '$ ••••' : `${n < 0 ? '−' : ''}$${miles.format(Math.abs(n))}`);
   const conSigno = n => (oculto() ? '$ ••••' : `${signo(n)}$${miles.format(Math.abs(n))}`);
@@ -279,20 +307,45 @@ export function crearBot({ h, $, abrirHoja, cerrarHoja, toast, formulario, campo
       intento = Date.now();
       await mirarPermiso();
       refrescar();
+      if (enLinea) pedirNoticias();
+    });
+  }
+
+  // Aparte de los bots: si falla (o el panel es viejo y no tiene noticias) la pantalla sigue igual.
+  function pedirNoticias() {
+    const url = conexion?.url;
+    if (!url || pidiendoNoticias === url || visible() !== 'bot' || document.hidden) return;
+    if (mercado?.url === url && Date.now() < proximasNoticias) return;
+    pidiendoNoticias = url;
+    if (mercado?.url !== url) intentosNoticias = 0;
+    clearTimeout(relojNoticias);
+    llamar(url + 'noticias', new AbortController()).then(texto => validarNoticias(JSON.parse(texto))).catch(() => null).then(datos => {
+      if (pidiendoNoticias !== url) return;
+      pidiendoNoticias = null;
+      if (conexion?.url !== url) return;
+      const falta = /^Cargando/.test(datos?.error ?? '');
+      // un fallo no borra los titulares que ya había
+      mercado = { url, datos: datos ?? (mercado?.url === url && !/^Cargando/.test(mercado.datos?.error ?? '') ? mercado.datos : null) };
+      if (!falta) intentosNoticias = 0;
+      const pronto = falta && intentosNoticias++ < INTENTOS;
+      proximasNoticias = Date.now() + (pronto ? PRONTO_NOTICIAS : CADA_NOTICIAS);
+      if (pronto) relojNoticias = setTimeout(() => { proximasNoticias = 0; if (!$('#hoja').open) pedirNoticias(); }, PRONTO_NOTICIAS);
+      refrescar();
     });
   }
 
   // Repinta solo si algo visible cambió, sin mover la página ni perder el foco.
   function huella() {
-    return JSON.stringify([enLinea, permiso, fallo, atrasados, oculto(), conexion && hace(conexion.momento), conexion?.ultimo],
+    return JSON.stringify([enLinea, permiso, fallo, atrasados, oculto(), conexion && hace(conexion.momento), conexion?.ultimo, mercado],
       (k, v) => (k === 'actualizado' ? undefined : v));
   }
   function refrescar() {
     if (!visible() || $('#hoja').open || huella() === pintado) return;
     const foco = document.activeElement?.closest?.('[data-bot]')?.dataset.bot;
-    const y = window.scrollY;
+    const y = window.scrollY, x = $('.bot-movimientos')?.scrollLeft;
     repintar();
     pintado = huella();
+    if (x) $('.bot-movimientos')?.scrollTo(x, 0);
     if (foco) $(`[data-bot="${foco}"]`)?.focus({ preventScroll: true });
     window.scrollTo(window.scrollX, y);
   }
@@ -566,6 +619,44 @@ export function crearBot({ h, $, abrirHoja, cerrarHoja, toast, formulario, campo
       }, 'Ver todo'));
   }
 
+  const titular = (n, i) => h('li', {}, enlaceFuera(n.enlace, { class: 'bot-fila bot-titular', 'data-bot': `noticia-${i}` },
+    h('span', {}, h('span', { class: 'bot-tres' }, n.titulo),
+      h('span', { class: 'suave' }, `${n.fuente} · ${hace(n.fecha * 1000)}`, n.tema !== 'otro' && h('span', { class: 'bot-tema' }, n.tema))),
+    icono('flecha')));
+
+  function hojaNoticias(noticias) {
+    const filas = h('ul', { class: 'bot-lista' });
+    const chips = ['Todas', ...new Set(noticias.map(n => n.nombre))].map(nombre => h('button', {
+      type: 'button', onclick: () => filtrar(nombre),
+    }, nombre));
+    function filtrar(nombre) {
+      chips.forEach(c => c.setAttribute('aria-pressed', String(c.textContent === nombre)));
+      filas.replaceChildren(...noticias.filter(n => nombre === 'Todas' || n.nombre === nombre).map(titular));
+    }
+    filtrar('Todas');
+    abrirHoja('Noticias', h('div', { class: 'bot bot-noticias' },
+      h('div', { class: 'bot-filtros', role: 'group', 'aria-label': 'Filtrar por nombre' }, chips), filas));
+  }
+
+  function hoyMercado() {
+    const d = mercado?.url === conexion.url && mercado.datos;
+    if (!d) return null;
+    const falta = /^Cargando/.test(d.error ?? '');
+    if (!d.noticias.length && !d.movimientos.length && !d.error) return null;
+    return h('section', { class: 'bot-modulo bot-noticias' }, h('h2', {}, 'Hoy en el mercado'),
+      d.movimientos.length > 0 && h('ul', { class: 'bot-movimientos', tabindex: 0, 'aria-label': 'Movimientos de hoy' },
+        d.movimientos.map(m => h('li', { class: m.fuerte ? 'fuerte' : null },
+          h('span', {}, m.nombre),
+          h('strong', { class: sentido(m.cambio) }, `${flecha(m.cambio)} ${porciento(m.cambio * 100)}`),
+          m.fuerte && h('span', { class: 'solo-lector' }, ' (movimiento fuerte)')))),
+      falta && !d.noticias.length ? h('div', { class: 'bot-esqueleto', role: 'status' },
+        h('p', { class: 'suave' }, 'Cargando las noticias…'), h('span', {}), h('span', {}))
+        : [!falta && d.error && h('p', { class: 'suave' }, d.error),
+          h('ul', { class: 'bot-lista' }, d.noticias.slice(0, 4).map(titular)),
+          d.noticias.length > 4 && h('button', { type: 'button', class: 'enlace', 'data-bot': 'noticias', onclick: () => hojaNoticias(d.noticias) }, 'Ver todos')],
+      h('p', { class: 'suave bot-nota' }, 'Solo informativas: el bot no compra por noticias.'));
+  }
+
   function detalle(b, sinRed) {
     if (cargando(b)) {
       return h('div', { class: 'bot-esqueleto', role: 'status' }, h('p', { class: 'suave' }, `Cargando ${b.nombre}…`), h('span', {}), h('span', {}), h('span', {}));
@@ -643,6 +734,7 @@ export function crearBot({ h, $, abrirHoja, cerrarHoja, toast, formulario, campo
         onclick: () => { elegido = b.id; repintar(); pintado = huella(); $(`[data-bot="elegir-${b.id}"]`)?.focus({ preventScroll: true }); },
       }, h('span', { class: `bot-punto ${enLinea === false ? 'gris' : estadoDe(b)[0]}`, 'aria-hidden': 'true' }), b.nombre))),
       h('div', { class: sinRed && enLinea === false ? 'bot-detalle viejo' : 'bot-detalle' }, detalle(actual, sinRed)),
+      hoyMercado(),
       caminoReal(bots),
       enlaceConexion,
     ];
