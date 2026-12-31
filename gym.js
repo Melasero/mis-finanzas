@@ -39,7 +39,7 @@ export function top(ej, rm, perfil) {
   if (!ej?.ref || rm == null || !perfil.sexo || !perfil.peso) return null;
   const base = perfil.sexo === 'h' ? 75 : 60;
   const referencia = ej.ref[perfil.sexo] * base * (perfil.peso / base) ** (2 / 3);
-  const z = Math.log(rm / referencia) / 0.35;
+  const z = Math.log(rm / referencia) / (ej.sigma?.[perfil.sexo] ?? 0.35);
   return Math.min(100, Math.max(0.1, 50 * (1 - erf(z / Math.SQRT2))));
 }
 
@@ -159,17 +159,37 @@ export function marcaAnterior(estado, ejId) {
   return ultima ? mejorSerie(ultima) : null;
 }
 
+const salto = ej => (['peso-muerto', 'hip-thrust', 'prensa'].includes(ej?.id) ? 5 : ej ? paso(ej) : 2.5);
+
 export function sugerir(estado, ejId, objetivo) {
-  const ultima = ultimaVez(estado, ejId);
-  if (!ultima) return { kg: 0, n: objetivo };
+  const veces = enOrden(estado.sesiones).reverse().flatMap(s => {
+    const suyos = s.ejercicios.filter(x => x.ej === ejId && hechas(x).length);
+    const mismos = suyos.filter(x => x.objetivo == null || x.objetivo === objetivo);
+    const usados = mismos.length ? mismos : suyos;
+    return usados.length ? [{ series: usados.flatMap(hechas), mismo: mismos.length > 0 }] : [];
+  });
+  if (!veces.length) return { kg: 0, n: objetivo, motivo: 'primera' };
+  // Sin veces con este objetivo, vale la última aunque fuera de otro (y no cuenta como fallo).
+  const propias = veces.filter(v => v.mismo);
+  const ultima = (propias[0] ?? veces[0]).series;
   const { kg, n } = mejorSerie(ultima);
-  if (!ultima.every(s => s.n >= objetivo)) return { kg, n };
+  const cumplio = series => series.every(q => q.n >= objetivo);
   const ej = ejercicio(ejId);
-  const minimo = Math.min(...ultima.map(s => s.n));
-  if (ej?.tipo === 'tiempo') return { kg, n: minimo + 5 };
+  if (!cumplio(ultima)) {
+    const tres = propias.slice(0, 3);
+    if (tres.length < 3 || !tres.every(v => !cumplio(v.series) && mejorSerie(v.series).kg === kg)) return { kg, n, motivo: 'repite' };
+    if (!kg) return { kg, n: Math.max(1, Math.floor(objetivo * 0.9)), motivo: 'baja' };
+    // El 1e-9 evita que un múltiplo exacto en coma flotante baje un salto de más.
+    return { kg: Math.floor(kg * 0.9 / salto(ej) + 1e-9) * salto(ej), n: objetivo, motivo: 'baja' };
+  }
+  const doble = ultima.at(-1).n >= objetivo + 5;
+  const pasos = doble ? 2 : 1;
+  const motivo = doble ? 'doble' : 'sube';
+  const minimo = Math.min(...ultima.map(q => q.n));
+  if (ej?.tipo === 'tiempo') return { kg, n: minimo + 5 * pasos, motivo };
   const sinPeso = ej ? ej.equipo === 'ninguno' || ej.equipo === 'barraFija' : kg === 0;
-  if (sinPeso) return { kg, n: minimo + 1 };
-  return { kg: kg + (ej ? paso(ej) : 2.5), n: objetivo };
+  if (sinPeso) return { kg, n: minimo + pasos, motivo };
+  return { kg: kg + salto(ej) * pasos, n: objetivo, motivo };
 }
 
 export function crearSesion(estado, { nombre, origen, ejercicios }, ahora, hoy) {
@@ -178,7 +198,7 @@ export function crearSesion(estado, { nombre, origen, ejercicios }, ahora, hoy) 
     ejercicios: ejercicios.map(x => {
       const { kg, n } = sugerir(estado, x.ej, x.objetivo);
       return {
-        ej: x.ej, descanso: x.descanso ?? estado.perfil.descanso,
+        ej: x.ej, objetivo: x.objetivo, descanso: x.descanso ?? estado.perfil.descanso,
         series: Array.from({ length: x.series }, () => ({ kg, n, hecha: false })),
       };
     }),
@@ -317,6 +337,102 @@ export function resumenSemana(estado, hoy) {
   };
 }
 
+// Principal = 1 serie, secundario = 0.5. `series` es un número (rutina) o la lista (sesión: cuentan las hechas).
+export function seriesPorMusculo(ejercicios) {
+  const total = {};
+  for (const x of ejercicios) {
+    const ej = ejercicio(x.ej);
+    const n = Array.isArray(x.series) ? hechas(x).length : x.series;
+    if (!ej || !n) continue;
+    total[ej.musculo] = (total[ej.musculo] ?? 0) + n;
+    for (const m of ej.otros) total[m] = (total[m] ?? 0) + n / 2;
+  }
+  return total;
+}
+
+export function seriesSemana(estado, hoy) {
+  const lunes = lunesDe(hoy);
+  return seriesPorMusculo(estado.sesiones.filter(s => lunesDe(s.fecha) === lunes).flatMap(s => s.ejercicios));
+}
+
+const GRANDES = ['cuadriceps', 'isquios', 'gluteos', 'pecho', 'dorsales'];
+
+// Todo sale del historial; no se guarda nada.
+export function logros(estado, hoy) {
+  const sesiones = enOrden(estado.sesiones.filter(s => s.fecha <= hoy));
+  const lista = [];
+  const meta = (id, nombre, detalle, objetivo, clave) => lista.push({ id, nombre, detalle, objetivo, clave });
+  meta('primer-entreno', 'Primer paso', 'Termina tu primer entreno', 1, 'entrenos');
+  for (const n of [10, 50, 100]) meta('entrenos-' + n, `${n} entrenos`, `Completa ${n} entrenos`, n, 'entrenos');
+  for (const n of [4, 12]) meta('racha-' + n, `Racha de ${n}`, `Entrena ${n} semanas seguidas`, n, 'racha');
+  meta('kg-10000', '10 toneladas', 'Mueve 10 000 kg en total', 10000, 'kg');
+  meta('kg-100000', '100 toneladas', 'Mueve 100 000 kg en total', 100000, 'kg');
+  meta('banca-peso', 'Tu peso en banca', 'Levanta tu peso corporal en press de banca', 1, 'banca');
+  meta('sentadilla-peso', 'Sentadilla 1.5×', 'Levanta 1.5 veces tu peso en sentadilla con barra', 1.5, 'sentadilla');
+  meta('muerto-doble', 'Peso muerto 2×', 'Levanta el doble de tu peso en peso muerto', 2, 'muerto');
+  meta('primera-dominada', 'Primera dominada', 'Haz una dominada', 1, 'dominadas');
+  meta('records-5', 'Cinco récords', 'Supera 5 veces una marca anterior', 5, 'records');
+  meta('semana-completa', 'Semana completa', '10 series de cada músculo grande en una semana', 50, 'semana');
+
+  const v = { entrenos: 0, racha: 0, kg: 0, banca: 0, sentadilla: 0, muerto: 0, dominadas: 0, records: 0, semana: 0 };
+  const mejores = new Map();
+  const fechas = {};
+  let lunes = null;
+  let seguidas = 0;
+  let semana = [];
+  for (const s of sesiones) {
+    const suyo = lunesDe(s.fecha);
+    if (suyo !== lunes) {
+      seguidas = lunes && suyo === sumarDias(lunes, 7) ? seguidas + 1 : 1;
+      lunes = suyo;
+      semana = [];
+    }
+    semana.push(...s.ejercicios);
+    const series = seriesPorMusculo(semana);
+    const peso = s.peso ?? estado.perfil.peso;
+    v.entrenos++;
+    v.racha = Math.max(v.racha, seguidas);
+    v.kg += volumen(s);
+    v.semana = Math.max(v.semana, GRANDES.reduce((t, m) => t + Math.min(10, series[m] ?? 0), 0));
+    for (const [id, m] of marcas({ ...estado, sesiones: [s] })) {
+      const campo = { 'press-banca': 'banca', 'sentadilla-barra': 'sentadilla', 'peso-muerto': 'muerto' }[id];
+      if (campo && peso) v[campo] = Math.max(v[campo], m.maxKg / peso);
+      if (id === 'dominada' || id === 'dominada-supina') v.dominadas = 1;
+      const marca = ejercicio(id)?.tipo === 'tiempo' ? m.n : m.rm;
+      if (marca == null) continue;
+      if (marca > mejores.get(id)) v.records++;
+      if (!(mejores.get(id) >= marca)) mejores.set(id, marca);
+    }
+    for (const l of lista) if (v[l.clave] >= l.objetivo) fechas[l.id] ??= s.fecha;
+  }
+  return lista.map(({ objetivo, clave, ...l }) => ({
+    ...l, hecho: l.id in fechas, avance: Math.min(1, v[clave] / objetivo), ...(fechas[l.id] && { fecha: fechas[l.id] }),
+  }));
+}
+
+const DISCOS = [25, 20, 15, 10, 5, 2.5, 1.25];
+
+// Qué discos poner en cada lado; `sobra` son los kg que no se pueden formar.
+export function discos(kg, barra = 20) {
+  if (kg < barra) return { lado: [], sobra: 0, bajoBarra: true };
+  let resto = Math.round((kg - barra) * 100);
+  const lado = [];
+  for (const d of DISCOS) {
+    for (; resto >= d * 200; resto -= d * 200) lado.push(d);
+  }
+  return { lado, sobra: resto / 100 };
+}
+
+export function calentamiento(kg, ej) {
+  if (ej?.equipo !== 'barra' || !(kg >= 40)) return [];
+  const series = [];
+  for (const [parte, n] of [[0, 10], [0.5, 5], [0.7, 3], [0.85, 1]]) {
+    const peso = parte ? Math.round(kg * parte / 2.5) * 2.5 : 20;
+    if (peso > (series.at(-1)?.kg ?? 0) && peso <= kg) series.push({ kg: peso, n });
+  }
+  return series;
+}
+
 // Qué le toca decir a la portada de Entrenar, de lo más concreto a lo más general.
 export function momento(estado, hoy) {
   const cal = calendario(estado, hoy);
@@ -436,6 +552,8 @@ export function validarGym(x) {
   const serie = (v, d) => forma(v, { kg: numero(0, 1000), n: entero(0, 100000), hecha: bool }, d);
   const deSesion = (v, d) => ({
     ...forma(v, { ej: id, descanso }, d),
+    // `objetivo` no existe en datos antiguos ni en ejercicios añadidos sobre la marcha.
+    ...(v.objetivo === undefined ? {} : forma(v, { objetivo: entero(0, 100000) }, d)),
     series: lista(v.series, serie, d + '.series'),
   });
   const origen = v => {

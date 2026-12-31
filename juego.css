@@ -1,6 +1,6 @@
 /* La Arena: acento mostaza y rosa para que no se confunda con las inversiones. */
 .apartados [aria-pressed="true"] { background: var(--verde); border-color: var(--verde); color: var(--sobre-verde); }
-.apartados { margin: 0 0 12px; }
+.apartados { grid-template-columns: repeat(3, 1fr); margin: 0 0 12px; }
 .apartados [data-apartado="arena"][aria-pressed="true"] { background: var(--mostaza); border-color: var(--mostaza); }
 /* la animación con transform descolocaría la barra fija de la Arena */
 main.entra:has(.juego) { animation: none; }

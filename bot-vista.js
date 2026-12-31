@@ -77,10 +77,32 @@ function validarBot(crudo) {
   };
 }
 
+// El bot de cripto va aparte: su dinero no entra en ningún total, y si viene mal no tumba a los otros.
+function validarCripto(crudo) {
+  try {
+    const c = objeto(crudo);
+    return {
+      valor: numero(c.valor), ganancia_pct: numero(c.ganancia_pct), capital: numero(c.capital), parado: logico(c.parado),
+      monedas: lista(c.monedas, 2, m => ({
+        nombre: cadena(objeto(m).nombre), dentro: logico(m.dentro), valor: numero(m.valor), precio: numero(m.precio),
+        ganancia_pct: quiza(m.ganancia_pct, numero), motivo: cadena(m.motivo),
+      })),
+      operaciones: lista(c.operaciones, 20, o => ({
+        fecha: cadena(objeto(o).fecha), moneda: uno(['BTC', 'ETH'])(o.moneda), lado: uno(['compra', 'venta'])(o.lado),
+        usd: numero(o.usd), resultado_pct: quiza(o.resultado_pct, numero),
+      })),
+      evolucion: lista(c.evolucion, 200, p => (Array.isArray(p) && p.length === 2 ? [cadena(p[0]), numero(p[1])] : mal())),
+      revision: quiza(c.revision, cadena), aviso: quiza(c.aviso, cadena),
+    };
+  } catch {
+    return null;
+  }
+}
+
 export function validarRespuesta(crudo) {
   const bots = lista(objeto(crudo).bots, 2, validarBot);
   if (!bots.length || new Set(bots.map(b => b.id)).size !== bots.length) mal();
-  return { bots };
+  return { bots, cripto: validarCripto(crudo.cripto) };
 }
 
 // Noticias: texto de internet. Lo que no cuadra se descarta, titular por titular.
@@ -111,7 +133,7 @@ export function validarNoticias(crudo) {
 const cargando = b => /^Cargando/.test(b.error ?? '');
 
 export function conservar(nuevos, viejos) {
-  return { bots: nuevos.bots.map(b => (cargando(b) && viejos?.bots.find(v => v.id === b.id && v.error === null)) || b) };
+  return { ...nuevos, bots: nuevos.bots.map(b => (cargando(b) && viejos?.bots.find(v => v.id === b.id && v.error === null)) || b) };
 }
 
 // El de crecimiento va primero cuando opera en Alpaca.
@@ -212,6 +234,7 @@ export function crearBot({ h, $, abrirHoja, cerrarHoja, toast, formulario, campo
   let entrando = false;
   let pintado = '';
   let atrasados = false;    // algún bot sigue cargando en la PC
+  const abiertos = new Set(); // plegados abiertos de la tarjeta de cripto: el repintado no los cierra
   let intentos = 0, reloj = 0, intento = 0;
   let mercado = null;       // { url, datos }: las noticias no se guardan en el celular
   let pidiendoNoticias = null, proximasNoticias = 0, intentosNoticias = 0, relojNoticias = 0;
@@ -765,5 +788,55 @@ export function crearBot({ h, $, abrirHoja, cerrarHoja, toast, formulario, campo
           h('span', { class: 'suave' }, enLinea === false ? `Datos de ${hace(conexion.momento)}` : rotulo)]);
   }
 
-  return { vista, mosaico, cargar, borrar, entrar, conectar };
+  // ---------- cripto ----------
+  function plegado(clave, titulo, ...hijos) {
+    const d = h('details', { open: abiertos.has(clave) }, h('summary', { 'data-bot': clave }, titulo), hijos);
+    d.addEventListener('toggle', () => { if (d.open) abiertos.add(clave); else abiertos.delete(clave); });
+    return d;
+  }
+
+  function datosCripto(c, sinRed) {
+    const nombre = { BTC: 'Bitcoin', ETH: 'Ethereum' };
+    const pct = n => h('span', { class: sentido(n) }, `${flecha(n)} ${porciento(n)}`);
+    return [
+      cifra(c.valor, 'bot-cifra-media'),
+      variacion(c.valor - c.capital, c.ganancia_pct),
+      c.parado && h('p', { class: 'bot-chip punto rojo' }, 'Parado'),
+      c.aviso && h('p', { class: 'bot-cripto-aviso' }, c.aviso),
+      c.evolucion.length > 1 && curva({
+        puntos: c.evolucion.map(([etiqueta, valor]) => ({ etiqueta, valor, texto: dinero(valor) })),
+        titulo: 'Evolución del bot de cripto', color: c.evolucion.at(-1)[1] < c.evolucion[0][1] ? 'var(--rojo)' : 'var(--bien)', alto: 80,
+      }),
+      h('ul', { class: 'bot-lista' }, c.monedas.map(m => h('li', {},
+        h('div', { class: 'bot-linea' }, h('strong', {}, m.nombre), h('strong', {}, m.dentro ? dinero(m.valor) : 'Fuera')),
+        h('div', { class: 'bot-linea suave' }, h('span', {}, `Precio ${dinero(m.precio)}`), m.ganancia_pct !== null && pct(m.ganancia_pct)),
+        h('p', { class: 'suave' }, m.motivo)))),
+      plegado('cripto-operaciones', 'Últimas operaciones', c.operaciones.length
+        ? h('ul', { class: 'bot-lista' }, c.operaciones.map(o => h('li', {},
+          h('div', { class: 'bot-linea' }, h('span', {}, `${o.lado === 'compra' ? 'Compra' : 'Venta'} de ${nombre[o.moneda]}`), h('strong', {}, dinero(o.usd))),
+          h('div', { class: 'bot-linea suave' }, h('span', {}, o.fecha), o.resultado_pct !== null && pct(o.resultado_pct)))))
+        : h('p', { class: 'suave' }, 'Todavía no ha comprado ni vendido.')),
+      c.revision && h('p', { class: 'suave bot-cuando' }, `Última revisión: ${c.revision}${sinRed ? ` · datos de ${hace(conexion.momento)}` : ''}`),
+      h('div', { class: 'bot-manejo' }, botones(h('button', {
+        type: 'button', disabled: sinRed, 'data-bot': c.parado ? 'reanudar' : 'parar',
+        onclick: () => hojaAccion({ id: 'cripto', nombre: 'Bot de cripto', modo: 'simulado' }, c.parado ? 'reanudar' : 'parar'),
+      }, icono(c.parado ? 'seguir' : 'pausa'), c.parado ? 'Reanudar' : 'Parar')),
+        sinRed && h('p', { class: 'suave' }, 'Para manejarlo, conéctate con tu PC.')),
+    ];
+  }
+
+  function cripto() {
+    pintado = huella();
+    const c = conexion?.ultimo?.cripto;
+    return h('section', { class: 'bot bot-cripto' },
+      h('h2', {}, 'Bot de cripto · dinero ficticio'),
+      c ? datosCripto(c, enLinea !== true)
+        : h('p', { class: 'suave' }, !conexion ? 'Para verlo, conecta tu PC en la pestaña «Mis bots».'
+          : !conexion.ultimo ? 'Todavía no hay datos de tu PC.' : 'Tu PC todavía no tiene datos del bot de cripto.'),
+      conexion && estadoRed(),
+      plegado('cripto-bueno', 'Qué tan bueno es',
+        h('p', {}, 'Probado con precios de 2022 a 2026 y costes incluidos: +18 % al año de media, pero llegó a caer 42 %. En 2022 perdió 20 %. En años de gran subida (2023 y 2024) ganó menos que comprar y esperar. Con otras 15 monedas la misma regla perdió dinero desde 2022: por eso solo usa Bitcoin y Ethereum. El pasado no garantiza nada.')));
+  }
+
+  return { vista, mosaico, cargar, borrar, entrar, conectar, cripto };
 }

@@ -130,3 +130,22 @@ test('las noticias se validan: solo enlaces de Google Noticias y con límites', 
     assert.throws(() => validarNoticias(raro));
   }
 });
+
+test('la cripto es opcional, va aparte y si viene mal no tumba a los otros bots', () => {
+  const c = {
+    capital: 500, valor: 510, ganancia_pct: 2, parado: false, revision: '01/01 10:00', aviso: null,
+    monedas: [{ nombre: 'Bitcoin', dentro: false, valor: 0, precio: 90000, ganancia_pct: null, motivo: 'espera fuera' }],
+    operaciones: [{ fecha: '01/01 08:00', moneda: 'BTC', lado: 'venta', usd: 250, resultado_pct: -1.5 }],
+    evolucion: [['01/01 08:00', 500]],
+  };
+  const de = cripto => validarRespuesta({ bots: [bot()], cripto });
+  assert.deepEqual(de(c).cripto, c);
+  assert.equal(de(undefined).cripto, null);
+  assert.equal(de(null).cripto, null);
+  for (const raro of ['x', { ...c, valor: '510' }, { ...c, monedas: [null] }, { ...c, evolucion: Array(201).fill(['a', 1]) }]) {
+    assert.equal(de(raro).cripto, null);
+    assert.equal(de(raro).bots.length, 1);
+  }
+  assert.deepEqual(resumen(de(c).bots), resumen(de(null).bots));
+  assert.deepEqual(conservar(de(c), null).cripto, c);
+});

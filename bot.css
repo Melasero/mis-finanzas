@@ -119,3 +119,11 @@ button.principal.bot-parar { background: var(--rojo); border-color: var(--rojo);
 .bot.entra { animation: bot-entra .22s ease-out; }
 @keyframes bot-entra { from { opacity: 0; transform: translateY(8px); } }
 @media (prefers-reduced-motion: reduce) { .bot.entra { animation: none; } }
+
+/* Apartado Cripto */
+.bot-cripto { margin: 0 0 22px; padding: 16px; border-radius: 20px; background: var(--hoja); text-align: center; overflow-wrap: anywhere; }
+.bot-cripto h2 { margin: 0 0 4px; font-size: 1.05rem; }
+.bot-cripto .bot-lista, .bot-cripto details { text-align: left; }
+.bot-cripto .bot-lista p { margin: 2px 0 0; font-size: .85rem; }
+.bot-cripto .bot-manejo { margin: 12px 0 4px; }
+.bot-cripto-aviso { color: var(--mostaza); font-weight: 600; }

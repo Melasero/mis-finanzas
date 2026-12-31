@@ -2,11 +2,12 @@
 import {
   RANGOS, vacioGym, validarGym, ejercicio, unRM, carga, rango, marcas, rangos, siguienteSerie, volumen,
   crearSesion, sugerir, marcaAnterior, terminar, minutos, calendario, racha, constancia, volumenSemanal, generar, costoPorEntreno,
-  semanaActual, resumenSemana, momento,
+  semanaActual, resumenSemana, momento, seriesPorMusculo, seriesSemana, logros, discos, calentamiento,
 } from './gym.js';
 import { anillo, barras, curva } from './graficas.js';
 import { EJERCICIOS, GRUPOS, EQUIPOS, PROGRAMAS } from './ejercicios.js';
 import { mapa, LADO } from './mapa.js';
+import { demo, tieneDemo } from './demo.js';
 import { sumarDias, diasEntre } from './finanzas.js';
 
 const CLAVE = 'misfinanzas-gym';
@@ -18,6 +19,12 @@ const DIAS = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado', '
 const ACENTO = '#9b7bf0';
 const SECUNDARIO = '#4b3879';
 const SVG = 'http://www.w3.org/2000/svg';
+const META_SERIES = 10; // por músculo y semana
+const GRANDES = ['cuadriceps', 'isquios', 'gluteos', 'pecho', 'dorsales']; // los mismos del logro «Semana completa»
+const MEDIDOS = EJERCICIOS.filter(e => e.medido).length;
+const ICONO_LOGRO = { primer: 'check', entrenos: 'check', racha: 'llama', kg: 'peso', banca: 'libre', sentadilla: 'libre', muerto: 'libre', primera: 'arriba', records: 'estrella', semana: 'reloj' };
+const COLOR_DISCO = { 25: '#ff6f91', 20: '#86adf2', 15: '#f2b36b', 10: '#7fd8b4', 5: '#f6f2fb', 2.5: '#c4b0ff', 1.25: '#a79db8' };
+const ALTO_DISCO = { 25: 128, 20: 118, 15: 102, 10: 88, 5: 70, 2.5: 56, 1.25: 46 };
 
 const TRAZOS = {
   persona: 'M12 4a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM4 21c1-4 4-6 8-6s7 2 8 6',
@@ -31,6 +38,8 @@ const TRAZOS = {
   cerrar: 'M6 6l12 12M18 6 6 18', arriba: 'M6 15l6-6 6 6', abajo: 'M6 9l6 6 6-6',
   libre: 'M3 10v4M6 7v10M18 7v10M21 10v4M6 12h12', preguntas: 'M9 9a3 3 0 1 1 4 3c-1 .5-1 1-1 2M12 18h.01M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z',
   crear: 'M9 4H6v16h12V4h-3M9 3h6v3H9zM12 10v6M9 13h6',
+  menos: 'M5 12h14', estrella: 'M12 4l2.4 5 5.6.8-4 3.9 1 5.5-5-2.7-5 2.7 1-5.5-4-3.9 5.6-.8z',
+  compartir: 'M12 15V3m-4 4 4-4 4 4M5 12v8h14v-8',
 };
 
 const num = v => new Intl.NumberFormat('es-PE', { maximumFractionDigits: 2 }).format(v);
@@ -152,6 +161,38 @@ function insignia(r, clase = '') {
     }));
 }
 
+// Medalla de un logro: dorada si se consiguió; si no, apagada con su aro de avance.
+function medalla(l, clase = '') {
+  const aro = (extra) => s('circle', { cx: 50, cy: 50, r: 44, fill: 'none', 'stroke-width': 7, ...extra });
+  return s('svg', { viewBox: '0 0 100 100', class: 'medalla ' + (l.hecho ? 'ganada ' : '') + clase, 'aria-hidden': 'true' },
+    s('circle', { cx: 50, cy: 50, r: 40, fill: l.hecho ? '#4b3879' : '#1d1628' }),
+    aro({ stroke: l.hecho ? '#ffd666' : '#32284a' }),
+    !l.hecho && l.avance > 0 ? aro({ stroke: '#9b7bf0', 'stroke-linecap': 'round', pathLength: 100, 'stroke-dasharray': `${l.avance * 100} 100`, transform: 'rotate(-90 50 50)' }) : '',
+    l.hecho ? s('circle', { cx: 50, cy: 50, r: 34, fill: 'none', stroke: '#c4b0ff', 'stroke-width': 1.5 }) : '',
+    s('path', {
+      d: TRAZOS[ICONO_LOGRO[l.id.split('-')[0]]], transform: 'translate(26 26) scale(2)', fill: 'none', stroke: l.hecho ? '#ffd666' : '#8d83a3',
+      'stroke-width': 2, 'stroke-linecap': 'round', 'stroke-linejoin': 'round',
+    }));
+}
+
+// Un lado de la barra con sus discos, del más grande (junto al tope) al más chico.
+function dibujoBarra(lado) {
+  const ancho = Math.max(300, 96 + lado.length * 28 + 30);
+  const texto = (x, y, t) => {
+    const el = s('text', { x, y, 'text-anchor': 'middle', 'font-size': 11, 'font-weight': 800, fill: '#120b1e' });
+    el.textContent = t;
+    return el;
+  };
+  return s('svg', { viewBox: `0 0 ${ancho} 140`, class: 'dibujo-barra', role: 'img', 'aria-label': lado.length ? `Un lado de la barra: discos de ${lado.map(num).join(', ')} kg` : 'Barra sin discos' },
+    s('rect', { x: 0, y: 66, width: 78, height: 8, rx: 2, fill: '#6f6488' }),
+    s('rect', { x: 78, y: 56, width: 12, height: 28, rx: 4, fill: '#a79db8' }),
+    s('rect', { x: 90, y: 63, width: ancho - 98, height: 14, rx: 4, fill: '#6f6488' }),
+    ...lado.flatMap((d, i) => [
+      s('rect', { x: 94 + i * 28, y: 70 - ALTO_DISCO[d] / 2, width: 25, height: ALTO_DISCO[d], rx: 6, fill: COLOR_DISCO[d] }),
+      texto(106.5 + i * 28, 74, num(d)),
+    ]));
+}
+
 // Los ejercicios clasificados para el rango global, como hexágonos.
 function hexagonos(hechos, r) {
   return s('svg', { viewBox: '0 0 218 22', class: 'hexagonos', role: 'img', 'aria-label': `Ejercicios clasificados: ${hechos} de 10` },
@@ -258,10 +299,14 @@ export function crearGimnasio({
   const plegado = (clave, titulo, ...contenido) => h('details', {
     class: 'tarjeta plegado', 'data-plegado': clave, open: abiertos.has(clave),
     ontoggle: ev => { abiertos[ev.target.open ? 'add' : 'delete'](clave); },
-  }, h('summary', {}, icono(clave === 'peso' ? 'peso' : 'persona'), h('span', {}, titulo), icono('bajar')), ...contenido);
+  }, h('summary', {}, icono(clave === 'peso' ? 'peso' : clave === 'musculos' ? 'libre' : 'persona'), h('span', {}, titulo), icono('bajar')), ...contenido);
   const cifrasFila = lista => h('dl', { class: 'marcador' },
     lista.map(([valor, rotulo]) => h('div', {}, h('dt', {}, rotulo), h('dd', { class: String(valor).length > 5 ? 'larga' : null }, String(valor)))));
   const vacio = (gesto, texto) => h('div', { class: 'vacio-chica' }, chica(gesto, 'chiquita'), h('p', {}, texto));
+  // Barras de series por músculo frente a la meta semanal; el número siempre va escrito.
+  const barrasMusculos = lista => h('ul', { class: 'musculos-semana' }, lista.map(([m, n]) => h('li', { class: n >= META_SERIES ? 'cumplido' : null },
+    h('span', {}, MUSCULOS[m]), h('strong', {}, n >= META_SERIES && icono('check'), `${num(n)} / ${META_SERIES}`),
+    h('progress', { max: META_SERIES, value: Math.min(n, META_SERIES), 'aria-label': `${MUSCULOS[m]}: ${num(n)} de ${META_SERIES} series` }))));
   // Mensaje junto a la chica, según lo que de verdad pasó.
   function frase(hoy, cal) {
     const n = racha(gym, hoy);
@@ -658,7 +703,8 @@ export function crearGimnasio({
 
   function agregarAlEntreno(id) {
     const series = seriesNuevas(id, 3);
-    if (cambiar(e => { e.activa.ejercicios.push({ ej: id, descanso: e.perfil.descanso, series }); }, { pintar: false })) {
+    const objetivo = objetivoDe(infoEj(id));
+    if (cambiar(e => { e.activa.ejercicios.push({ ej: id, objetivo, descanso: e.perfil.descanso, series }); }, { pintar: false })) {
       recordar(EJ_ACTUAL, gym.activa.ejercicios.length - 1);
     }
     cerrarHoja();
@@ -667,7 +713,7 @@ export function crearGimnasio({
   function reemplazarEnEntreno(i, id) {
     const x = gym.activa.ejercicios[i];
     const series = seriesNuevas(id, x.series.length);
-    cambiar(e => { e.activa.ejercicios[i] = { ej: id, descanso: x.descanso, series }; }, { pintar: false });
+    cambiar(e => { e.activa.ejercicios[i] = { ej: id, objetivo: objetivoDe(infoEj(id)), descanso: x.descanso, series }; }, { pintar: false });
     olvidar(CRONO);
     cerrarHoja();
     redibujar();
@@ -750,6 +796,20 @@ export function crearGimnasio({
       olvidar(CRONO);
       cambiar(g => { g.activa.ejercicios[i].series[j].n = seg; });
     };
+    // − / + escriben en la misma caja y guardan sin repintar.
+    const ajustar = (clave, signo, salto) => {
+      const caja = fila.querySelector(`[data-campo="${clave}"]`);
+      const tope = clave === 'n' && e.tipo === 'tiempo' ? 3600 : 1000;
+      const previo = Number(caja.value.trim().replace(',', '.')) || 0;
+      const v = Math.min(tope, Math.max(0, Math.round((previo + signo * salto) * 100) / 100));
+      if (!cambiar(g => { g.activa.ejercicios[i].series[j][clave] = v; }, { pintar: false })) return;
+      caja.value = v ? String(v) : clave === 'kg' ? '0' : '';
+      caja.removeAttribute('aria-invalid');
+    };
+    const pasos = (clave, salto, unidad, nombre) => h('div', { class: 'paso' },
+      botonIcono('menos', `Bajar ${nombre}, serie ${j + 1}`, () => ajustar(clave, -1, salto), { 'data-foco': `${clave}-menos-${j}` }),
+      h('span', { 'aria-hidden': 'true' }, `${num(salto)} ${unidad}`),
+      botonIcono('mas', `Subir ${nombre}, serie ${j + 1}`, () => ajustar(clave, 1, salto), { 'data-foco': `${clave}-mas-${j}` }));
     const nueva = recien?.i === i && recien.j === j ? ' recien' : '';
     const fila = h('div', { class: 'serie' + (serie.hecha ? ' hecha' + nueva : primera ? ' siguiente' : ''), role: 'group', 'aria-label': `Serie ${j + 1}` },
       h('span', { class: 'numero' }, String(j + 1)),
@@ -762,8 +822,50 @@ export function crearGimnasio({
       h('button', {
         type: 'button', class: 'check', 'data-foco': `check-${j}`, 'aria-pressed': String(serie.hecha),
         'aria-label': `Serie ${j + 1} hecha`, onclick: () => marcar(i, j, fila),
-      }, icono('check')));
+      }, icono('check')),
+      primera && !serie.hecha && h('div', { class: 'pasos-serie' },
+        pasos('kg', e.equipo === 'mancuernas' ? 1 : 2.5, 'kg', 'kilos'),
+        e.tipo === 'tiempo' ? pasos('n', 5, 's', 'segundos') : pasos('n', 1, 'rep', 'repeticiones')));
     return fila;
+  }
+
+  // Por qué se propone ese peso, mirando solo el historial (la sesión en curso no está ahí).
+  function porQue(x) {
+    if (x.objetivo == null) return null;
+    const e = infoEj(x.ej);
+    const { motivo } = sugerir(gym, x.ej, x.objetivo);
+    const sinPeso = e.equipo === 'ninguno' || e.equipo === 'barraFija';
+    const textos = e.tipo === 'tiempo' ? {
+      primera: 'Primera vez: para antes de perder la postura',
+      sube: 'La última vez cumpliste todo: hoy aguantas 5 s más',
+      doble: 'Te sobró tiempo: hoy sumas 10 s',
+      repite: 'Repite el tiempo hasta completar todas',
+      baja: 'Tres veces sin completar: baja un 10 % y vuelve a subir',
+    } : {
+      primera: sinPeso ? 'Primera vez: quédate con 2 repeticiones de reserva' : 'Primera vez: elige un peso que te deje 2 repeticiones de reserva',
+      sube: sinPeso ? 'La última vez cumpliste todo: hoy haces una repetición más' : 'La última vez cumpliste todo: hoy subes',
+      doble: sinPeso ? 'Te sobraron repeticiones: hoy sumas dos' : 'Te sobraron repeticiones: subes el doble',
+      repite: sinPeso ? 'Repite hasta completar todas las series' : 'Repite el peso hasta completar todas',
+      baja: 'Tres veces sin completar: baja un 10 % y vuelve a subir',
+    };
+    return h('p', { class: 'por-que' }, textos[motivo]);
+  }
+
+  function hojaBarra(i) {
+    const x = gym.activa.ejercicios[i];
+    const e = infoEj(x.ej);
+    const kg = (x.series.find(y => !y.hecha) ?? x.series.at(-1)).kg;
+    const d = discos(kg);
+    const previas = calentamiento(kg, e);
+    abrirHoja('Discos y calentamiento',
+      h('p', { class: 'cifra-grande' }, `${num(kg)} kg`),
+      dibujoBarra(d.lado),
+      h('p', { class: 'cada-lado' }, d.bajoBarra ? 'Es menos que la barra sola (20 kg).' : d.lado.length ? `Cada lado: ${d.lado.map(num).join(' + ')}` : d.sobra ? 'Sin discos' : 'Solo la barra, sin discos.'),
+      d.sobra > 0 && h('p', { class: 'aviso' }, `Sobran ${num(d.sobra)} kg que no se pueden armar con discos.`),
+      h('p', { class: 'suave' }, 'Contando una barra de 20 kg y el peso de tu serie en curso.'),
+      h('h3', {}, 'Calentamiento'),
+      previas.length ? h('ol', { class: 'pasos' }, previas.map(c => h('li', {}, `${num(c.kg)} kg × ${c.n}`)))
+        : h('p', { class: 'suave' }, 'Con menos de 40 kg no hace falta una subida aparte.'));
   }
 
   function barraDescanso() {
@@ -862,6 +964,7 @@ export function crearGimnasio({
         grupo && h('div', { class: 'escena-foto', 'aria-hidden': 'true' }, foto(grupo, 'escena-img')),
         h('div', { class: 'escena-datos' },
           h('h1', {}, e.nombre),
+          porQue(x),
           meta && h('p', { class: 'objetivo' }, 'Objetivo: ', h('strong', {}, objetivoTexto({ ej: x.ej, series: x.series.length, objetivo: meta.n }))),
           antes && h('p', { class: 'anterior' }, 'La última vez: ', h('span', {}, serieTexto(e, antes))),
           h('div', { class: 'escena-botones' },
@@ -869,6 +972,7 @@ export function crearGimnasio({
             botonIcono('puntos', 'Más opciones del ejercicio', () => menuEjercicio(i)))),
         h('div', { class: 'figura' }, mapa(coloresDe([x]), ladoDe(e.musculo), { etiqueta: `Músculo principal: ${MUSCULOS[e.musculo] ?? 'sin dato'}` }))),
       h('div', { class: 'pildoras' },
+        e.equipo === 'barra' && boton([icono('libre'), 'Discos'], () => hojaBarra(i), { class: 'discos' }),
         boton([icono('guia'), 'Guía'], () => hojaEjercicio(x.ej, 'guia')),
         boton([icono('cambiar'), 'Reemplazar'], () => elegirEjercicio('Reemplazar ejercicio', id => reemplazarEnEntreno(i, id), x.ej)),
         boton([icono('reloj'), `Descanso ${reloj(x.descanso)}`], () => hojaDescanso(i))),
@@ -932,9 +1036,14 @@ export function crearGimnasio({
       return `${que} ${num(x.valor)} ${unidad}` + (x.antes != null ? ` (antes ${num(x.antes)})` : '');
     };
     const kg = Math.round(r.volumen);
+    const hoy = fechaHoy();
+    const antes = new Set(logros({ ...gym, sesiones: gym.sesiones.filter(x => x.id !== r.sesion.id) }, hoy).filter(l => l.hecho).map(l => l.id));
+    const nuevas = logros(gym, hoy).filter(l => l.hecho && !antes.has(l.id));
     return [h('div', { class: 'resultado' },
       chica('feliz', 'media'),
       h('header', {}, h('p', { class: 'etiqueta' }, 'Entreno guardado'), h('h1', {}, r.sesion.nombre)),
+      nuevas.length > 0 && h('section', { class: 'medallas-nuevas' }, h('h2', {}, nuevas.length === 1 ? '¡Medalla nueva!' : '¡Medallas nuevas!'),
+        h('ul', {}, nuevas.map(l => h('li', {}, medalla(l), h('span', {}, l.nombre))))),
       h('p', { class: 'gigante' }, h('strong', {}, kg > 0 ? num(kg) : String(r.series)),
         h('span', {}, kg > 0 ? 'kg movidos' : r.series === 1 ? 'serie completada' : 'series completadas')),
       r.subidas.map(u => conRango(h('section', { class: 'logro' },
@@ -953,6 +1062,7 @@ export function crearGimnasio({
         [r.minutos, 'Minutos'],
         [racha(gym, fechaHoy()), 'Racha (sem.)'],
       ]),
+      boton([icono('compartir'), 'Compartir'], () => compartir(r, nuevas, textoRecord), { class: 'ancho compartir' }),
       boton('Continuar', () => {
         resultado = null;
         if (history.state?.entreno) history.back();
@@ -961,13 +1071,95 @@ export function crearGimnasio({
       }, { class: 'principal ancho' }))];
   }
 
+  // Imagen vertical del entreno: sin dinero ni peso corporal.
+  async function imagenResultado(r, nuevas, textoRecord) {
+    const lienzo = h('canvas', { width: 1080, height: 1350 });
+    const c = lienzo.getContext('2d');
+    const cara = new Image();
+    cara.src = 'chica/feliz.svg';
+    await Promise.all([cara.decode().catch(() => {}), ...[600, 900].map(p => document.fonts.load(`${p} 40px Figtree`).catch(() => {}))]);
+    const fondo = c.createLinearGradient(0, 0, 0, 1350);
+    for (const [p, color] of [[0, '#2a1d4a'], [.45, '#17111f'], [1, '#0e0a15']]) fondo.addColorStop(p, color);
+    c.fillStyle = fondo;
+    c.fillRect(0, 0, 1080, 1350);
+    c.textAlign = 'center';
+    const escribir = (texto, y, px, color = '#f6f2fb', peso = 700, x = 540, ancho = 960) => {
+      c.font = `${peso} ${px}px Figtree, system-ui, sans-serif`;
+      c.fillStyle = color;
+      let t = String(texto);
+      if (c.measureText(t).width > ancho) {
+        while (t.length > 1 && c.measureText(t + '…').width > ancho) t = t.slice(0, -1);
+        t += '…';
+      }
+      c.fillText(t, x, y);
+    };
+    if (cara.naturalWidth) {
+      c.save();
+      c.beginPath();
+      c.arc(540, 200, 130, 0, 2 * Math.PI);
+      c.clip();
+      c.drawImage(cara, 410, 70, 260, 260);
+      c.restore();
+    }
+    escribir(`ENTRENO · ${verFecha(r.sesion.fecha)}`.toUpperCase(), 395, 32, '#a79db8');
+    escribir(r.sesion.nombre.toUpperCase(), 470, 62, '#f6f2fb', 900);
+    const kg = Math.round(r.volumen);
+    escribir(kg > 0 ? num(kg) : r.series, 660, 190, '#c4b0ff', 900);
+    escribir(kg > 0 ? 'KG MOVIDOS' : r.series === 1 ? 'SERIE COMPLETADA' : 'SERIES COMPLETADAS', 720, 34, '#a79db8');
+    const cifras = [[r.minutos, 'MINUTOS'], [r.series, 'SERIES'], [r.records.length, r.records.length === 1 ? 'RÉCORD' : 'RÉCORDS']];
+    cifras.forEach(([valor, rotulo], k) => {
+      const x = 210 + k * 330;
+      c.fillStyle = '#1d1628';
+      c.beginPath();
+      c.roundRect(x - 150, 770, 300, 170, 36);
+      c.fill();
+      escribir(valor, 862, 80, '#f6f2fb', 900, x, 270);
+      escribir(rotulo, 910, 28, '#a79db8', 700, x, 270);
+    });
+    // En los ejercicios con peso corporal el 1RM lo delataría: solo se nombra el récord.
+    const lineas = [
+      ...nuevas.map(l => [`Medalla: ${l.nombre}`, '#ffd666']),
+      ...r.records.map(x => [infoEj(x.ej).nombre + (x.tipo === 'rm' && infoEj(x.ej).coef > 0 ? ': récord' : `: ${textoRecord({ ...x, antes: null })}`), '#f6f2fb']),
+    ];
+    const caben = lineas.length > 5 ? 4 : lineas.length;
+    lineas.slice(0, caben).forEach(([texto, color], k) => escribir(texto, 1020 + k * 55, 36, color));
+    if (lineas.length > caben) escribir(`y ${lineas.length - caben} más`, 1020 + caben * 55, 32, '#a79db8');
+    escribir('Mis Finanzas', 1315, 28, '#8d83a3');
+    return new Promise((listo, fallo) => lienzo.toBlob(b => (b ? listo(b) : fallo(new Error('sin imagen'))), 'image/png'));
+  }
+
+  async function compartir(r, nuevas, textoRecord) {
+    let blob;
+    try {
+      blob = await imagenResultado(r, nuevas, textoRecord);
+    } catch {
+      toast('No se pudo crear la imagen.');
+      return;
+    }
+    const nombre = `entreno-${r.sesion.fecha}.png`;
+    const archivo = new File([blob], nombre, { type: 'image/png' });
+    if (navigator.canShare?.({ files: [archivo] })) {
+      try {
+        await navigator.share({ files: [archivo] });
+        return;
+      } catch (error) {
+        if (error.name === 'AbortError') return; // la persona canceló
+      }
+    }
+    // `descargar` de la app fuerza el tipo JSON, así que la imagen va con su propio enlace.
+    const url = URL.createObjectURL(blob);
+    h('a', { href: url, download: nombre }).click();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+    toast('Imagen guardada en Descargas');
+  }
+
   // ---------- rangos ----------
   const escalera = actualR => h('ul', { class: 'lista' }, [...RANGOS].reverse().map(x => h('li', { class: 'fila' + (x.id === actualR?.id ? ' actual' : '') },
     insignia(x, 'chica'), h('span', { class: 'crece' }, x.nombre + (x.id === actualR?.id ? ' (tu rango)' : '')), h('span', { class: 'suave' }, `top ${num(x.top)} %`))));
 
   const hojaComo = () => abrirHoja('Cómo se calcula',
     h('p', {}, 'De cada serie se estima tu máximo para una repetición (1RM) y se compara con una referencia según tu sexo y peso corporal.'),
-    h('p', {}, h('strong', {}, 'La referencia es una estimación propia, no una comparación con usuarios reales. '), 'Por eso dice «Top … % estimado».'),
+    h('p', {}, `${MEDIDOS} ejercicios se comparan con las marcas de Strength Level (gente que registra sus levantamientos, más fuerte que la población general) y el resto es estimación ajustada a esa escala. Por eso dice «Top … % estimado».`),
     h('p', {}, 'Un músculo promedia sus 3 mejores ejercicios, un grupo sus músculos y el rango global sus grupos. Con menos de 10 ejercicios clasificados, el global es «predicho».'),
     h('h3', {}, 'Escalera'),
     escalera(null));
@@ -1067,6 +1259,7 @@ export function crearGimnasio({
             h('dt', {}, '1RM estimado'), h('dd', {}, `${num(m.rm)} kg`),
             sig && [h('dt', {}, 'Serie para subir'), h('dd', {}, serieTexto(e, sig)),
               h('dt', {}, 'Siguiente escalón'), h('dd', {}, nombreRango(sig.rango))]),
+          h('p', { class: 'suave' }, e.medido ? 'Comparado con las marcas de Strength Level.' : 'Referencia estimada, ajustada a la escala de Strength Level.'),
           verEscalera,
         ];
       },
@@ -1088,9 +1281,11 @@ export function crearGimnasio({
         ];
       },
       guia: () => [
-        h('div', { class: 'figura' }, mapa(coloresDe([{ ej: id }]), ladoDe(e.musculo))),
+        tieneDemo(id) && demo(id),
         h('p', { class: 'suave' }, [MUSCULOS[e.musculo], ...e.otros.map(x => MUSCULOS[x]), EQUIPOS[e.equipo]].filter(Boolean).join(' · ')),
         h('ol', { class: 'pasos' }, e.guia.map(p => h('li', {}, p))),
+        h('h3', {}, 'Músculos que trabaja'),
+        h('div', { class: 'figura' }, mapa(coloresDe([{ ej: id }]), ladoDe(e.musculo))),
       ],
       historial: () => (pasadas.length
         ? [...pasadas].reverse().map(p => h('section', { class: 'tarjeta' }, h('h3', {}, `${verFecha(p.sesion.fecha)} · ${p.sesion.nombre}`),
@@ -1151,6 +1346,10 @@ export function crearGimnasio({
         foto(fotoDe(p, i), 'portada-mini'),
         h('span', {}, r.nombre, h('small', {}, `${DIAS[p.dias[i]]} · ${minutos(r.ejercicios)} min · ${plural(r.ejercicios.length, 'ejercicio', 'ejercicios')}`)),
       ], () => hojaDetalle({ nombre: r.nombre, origen: { programa: p.id, rutina: i }, ejercicios: r.ejercicios }), { class: 'item' })))),
+      h('h3', {}, 'Series por músculo a la semana'),
+      // Cada semana del plan se hace cada rutina una vez.
+      barrasMusculos(Object.entries(seriesPorMusculo(p.rutinas.flatMap(r => r.ejercicios))).sort((a, b) => b[1] - a[1])),
+      h('p', { class: 'suave nota' }, 'Unas 10 series por músculo a la semana es lo que recomienda el ACSM (2026).'),
       gym.plan?.programa === id
         ? boton('Dejar plan', () => {
           if (!confirm('¿Dejar este plan? Tus entrenos se quedan.')) return;
@@ -1344,6 +1543,40 @@ export function crearGimnasio({
       boton('Anotar gasto', anotarGasto, { class: 'ancho' }));
   }
 
+  function seccionSemana(hoy) {
+    const hechas = seriesSemana(gym, hoy);
+    const porFalta = lista => lista.map(m => [m, hechas[m] ?? 0]).sort((a, b) => a[1] - b[1]);
+    const grandes = porFalta(GRANDES);
+    const [musculo, n] = grandes[0];
+    const falta = META_SERIES - n;
+    return h('section', { class: 'tarjeta' }, h('h2', {}, 'Series esta semana'),
+      Object.keys(hechas).length === 0
+        ? vacio('dormida', 'Aún no entrenas esta semana. Aquí verás qué músculos te faltan.')
+        : [
+          h('p', { class: 'consejo' }, falta > 0 ? `Te faltan ${num(falta)} series de ${MUSCULOS[musculo].toLowerCase()}.` : 'Vas completo en los músculos grandes.'),
+          barrasMusculos(grandes),
+          plegado('musculos', 'Los demás músculos', barrasMusculos(porFalta(Object.keys(MUSCULOS).filter(m => !GRANDES.includes(m))))),
+        ],
+      h('p', { class: 'suave nota' }, 'Unas 10 series por músculo a la semana es lo que recomienda el ACSM (2026).'));
+  }
+
+  function hojaLogro(l) {
+    abrirHoja(l.nombre, h('div', { class: 'ficha-medalla' },
+      medalla(l, 'grande'),
+      h('p', {}, l.detalle),
+      l.hecho ? h('p', { class: 'consejo' }, `Conseguida el ${verFecha(l.fecha)}`)
+        : [h('progress', { max: 1, value: l.avance, 'aria-label': 'Avance de la medalla' }), h('p', { class: 'suave' }, `Llevas ${Math.floor(l.avance * 100)} %`)]));
+  }
+
+  function seccionMedallas(hoy) {
+    const lista = logros(gym, hoy);
+    return h('section', { class: 'tarjeta' },
+      h('h2', {}, 'Medallas'),
+      h('p', { class: 'suave' }, `${lista.filter(l => l.hecho).length} de ${lista.length} conseguidas. Toca una para ver cómo ganarla.`),
+      h('ul', { class: 'medallas' }, lista.map(l => h('li', { class: l.hecho ? 'ganada' : null }, boton([medalla(l), h('span', {}, l.nombre)], () => hojaLogro(l),
+        { 'aria-label': `${l.nombre}: ${l.hecho ? 'conseguida' : `${Math.floor(l.avance * 100)} % de avance`}` })))));
+  }
+
   function vistaPerfil() {
     const hoy = fechaHoy();
     const sesiones = [...gym.sesiones].sort((a, b) => b.inicio - a.inicio);
@@ -1351,6 +1584,8 @@ export function crearGimnasio({
     return [
       cabecera('Perfil', chipRacha()),
       resumenPerfil(),
+      seccionSemana(hoy),
+      seccionMedallas(hoy),
       h('section', { class: 'tarjeta' }, h('h2', {}, 'Por semana'), graficaSemanal(hoy)),
       h('section', { class: 'tarjeta' }, h('h2', {}, 'Constancia'), mapaCalor(hoy)),
       h('section', { class: 'tarjeta' }, h('h2', {}, 'Peso corporal'), graficaPeso()),

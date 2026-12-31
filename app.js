@@ -1132,7 +1132,7 @@ function mostrar(destino) {
   seccion = destino;
   render();
   scrollTo(0, 0);
-  if (entra && !danado && apartado === 'bots') bot.entrar();
+  if (entra && !danado && apartado !== 'arena') bot.entrar();
 }
 const gym = crearGimnasio({
   h, $, abrirHoja, cerrarHoja, toast, avisar, formulario, campo, selector, soles, fechaHoy, verFecha,
@@ -1146,10 +1146,10 @@ const bot = crearBot({
   // lo que abre el bot (mosaico, enlace del panel) siempre va a «Mis bots»
   mostrar: destino => { apartado = 'bots'; mostrar(destino); },
   oculto: () => estado.ajustes.ocultar,
-  visible: () => (areaActual() === 'bot' ? (apartado === 'bots' ? 'bot' : null) : listo() && seccion === 'finanzas' && vista === 'inicio' ? 'inicio' : null),
+  visible: () => (areaActual() === 'bot' ? (apartado === 'arena' ? null : 'bot') : listo() && seccion === 'finanzas' && vista === 'inicio' ? 'inicio' : null),
 });
 
-// El área Bot tiene dos apartados: los bots de verdad y la Arena, un juego con dinero ficticio.
+// El área Bot tiene tres apartados: los bots de inversión, el de cripto (ficticio) y la Arena, un juego.
 let apartado = 'bots';
 const juego = crearJuego({ h, $, abrirHoja, cerrarHoja, toast, chica, visible: () => areaActual() === 'bot' && apartado === 'arena' });
 function cambiarApartado(destino) {
@@ -1157,14 +1157,14 @@ function cambiarApartado(destino) {
   render();
   scrollTo(0, 0);
   $(`[data-apartado="${destino}"]`)?.focus({ preventScroll: true });
-  if (destino === 'bots') bot.entrar();
+  if (destino !== 'arena') bot.entrar();
 }
 const vistaBot = () => [
   h('div', { class: 'pestanas segmento apartados', role: 'group', 'aria-label': 'Apartado' },
-    [['bots', 'Mis bots'], ['arena', 'Arena']].map(([id, rotulo]) => h('button', {
+    [['bots', 'Mis bots'], ['cripto', 'Cripto'], ['arena', 'Arena']].map(([id, rotulo]) => h('button', {
       type: 'button', 'aria-pressed': String(apartado === id), 'data-apartado': id, onclick: () => cambiarApartado(id),
     }, rotulo))),
-  apartado === 'arena' ? juego.vista() : bot.vista(),
+  apartado === 'arena' ? juego.vista() : apartado === 'cripto' ? bot.cripto() : bot.vista(),
 ];
 
 // ---------- pantalla ----------

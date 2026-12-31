@@ -4,7 +4,8 @@ import { vacio } from './finanzas.js';
 import { GRUPOS, EQUIPOS, EJERCICIOS, PROGRAMAS } from './ejercicios.js';
 import { RANGOS, vacioGym, validarGym, ejercicio, carga, unRM, top, rango, marcas, rangos, siguienteSerie, volumen,
   crearSesion, sugerir, terminar, minutos, calendario, racha, constancia, volumenSemanal, generar,
-  costoPorEntreno, semanaActual, resumenSemana, momento, marcaAnterior } from './gym.js';
+  costoPorEntreno, semanaActual, resumenSemana, momento, marcaAnterior,
+  seriesPorMusculo, seriesSemana, logros, discos, calentamiento } from './gym.js';
 
 const base = () => {
   const e = vacioGym();
@@ -41,7 +42,7 @@ test('rangos: límites y escalones', () => {
 test('percentil: la referencia es la mediana', () => {
   const p = { sexo: 'h', peso: 75 };
   const banca = ejercicio('press-banca');
-  assert.ok(Math.abs(top(banca, 75, p) - 50) < 0.01);
+  assert.ok(Math.abs(top(banca, banca.ref.h * 75, p) - 50) < 0.01);
   assert.ok(top(banca, 100, p) < top(banca, 75, p));
   assert.equal(top(banca, 1000, p), 0.1);
   assert.equal(top(banca, 75, { sexo: null, peso: 75 }), null);
@@ -120,18 +121,43 @@ test('siguiente serie: sube de rango y es la mínima', () => {
 
 test('sugerir', () => {
   const e = base();
-  assert.deepEqual(sugerir(e, 'press-banca', 8), { kg: 0, n: 8 });
-  const ultima = (id, ...s) => { e.sesiones = [sesion('2026-12-01', [ej(id, ...s)])]; };
-  ultima('press-banca', [60, 8], [60, 8]);
-  assert.deepEqual(sugerir(e, 'press-banca', 8), { kg: 62.5, n: 8 });
-  ultima('press-banca', [60, 8], [60, 6]);
-  assert.deepEqual(sugerir(e, 'press-banca', 8), { kg: 60, n: 8 });
-  ultima('curl-mancuernas', [10, 12]);
-  assert.deepEqual(sugerir(e, 'curl-mancuernas', 12), { kg: 11, n: 12 });
-  ultima('flexion', [0, 12], [0, 11]);
-  assert.deepEqual(sugerir(e, 'flexion', 10), { kg: 0, n: 12 });
-  ultima('plancha', [0, 30]);
-  assert.deepEqual(sugerir(e, 'plancha', 30), { kg: 0, n: 35 });
+  const pide = (id, objetivo, ...veces) => {
+    e.sesiones = veces.map((series, i) => sesion(`2026-12-${String(i + 1).padStart(2, '0')}`, [ej(id, ...series)]));
+    const { kg, n, motivo } = sugerir(e, id, objetivo);
+    return [kg, n, motivo];
+  };
+  assert.deepEqual(sugerir(e, 'press-banca', 8), { kg: 0, n: 8, motivo: 'primera' });
+  assert.deepEqual(pide('press-banca', 8, [[60, 8], [60, 8]]), [62.5, 8, 'sube']);
+  assert.deepEqual(pide('press-banca', 8, [[60, 8], [60, 13]]), [65, 8, 'doble']);
+  assert.deepEqual(pide('press-banca', 8, [[60, 8], [60, 6]]), [60, 8, 'repite']);
+  for (const id of ['peso-muerto', 'hip-thrust', 'prensa']) assert.deepEqual(pide(id, 5, [[100, 5]]), [105, 5, 'sube']);
+  assert.deepEqual(pide('curl-mancuernas', 12, [[10, 12]]), [11, 12, 'sube']);
+  assert.deepEqual(pide('flexion', 10, [[0, 12], [0, 11]]), [0, 12, 'sube']);
+  assert.deepEqual(pide('flexion', 10, [[0, 15]]), [0, 17, 'doble']);
+  assert.deepEqual(pide('plancha', 30, [[0, 30]]), [0, 35, 'sube']);
+  const mal = [[60, 6]];
+  assert.deepEqual(pide('press-banca', 8, mal, mal), [60, 6, 'repite']);
+  assert.deepEqual(pide('press-banca', 8, mal, mal, mal), [52.5, 8, 'baja']); // 54 redondeado abajo a 2.5
+  assert.deepEqual(pide('press-banca', 8, [[57.5, 6]], mal, mal), [60, 6, 'repite']);
+  assert.deepEqual(pide('peso-muerto', 5, [[100, 3]], [[100, 3]], [[100, 3]]), [90, 5, 'baja']);
+  assert.deepEqual(pide('flexion', 15, [[0, 6]], [[0, 6]], [[0, 6]]), [0, 13, 'baja']);
+  assert.deepEqual(pide('flexion', 1, [[0, 0]], [[0, 0]], [[0, 0]]), [0, 1, 'baja']);
+});
+
+test('sugerir separa los objetivos de un mismo ejercicio', () => {
+  const e = base();
+  const s = (dia, objetivo, kg, n) => sesion(`2026-12-${dia}`, [{ ...ej('press-banca', [kg, n]), objetivo }]);
+  e.sesiones = [s('01', 8, 60, 8), s('02', 6, 70, 6)];
+  assert.deepEqual(sugerir(e, 'press-banca', 8), { kg: 62.5, n: 8, motivo: 'sube' });
+  assert.deepEqual(sugerir(e, 'press-banca', 6), { kg: 72.5, n: 6, motivo: 'sube' });
+  assert.deepEqual(sugerir(e, 'press-banca', 10), { kg: 70, n: 6, motivo: 'repite' }); // sin ese objetivo: la última
+  e.sesiones = ['01', '02', '03'].map(d => s(d, 6, 70, 6));
+  assert.equal(sugerir(e, 'press-banca', 8).motivo, 'repite'); // otro objetivo no cuenta como fallo
+  const nueva = crearSesion(e, { nombre: 'A', ejercicios: [{ ej: 'press-banca', series: 1, objetivo: 6 }] }, 1, '2026-12-30');
+  assert.equal(nueva.ejercicios[0].objetivo, 6);
+  const limpio = validarGym(JSON.parse(JSON.stringify({ ...e, sesiones: e.sesiones })));
+  assert.equal(limpio.sesiones[0].ejercicios[0].objetivo, 6);
+  assert.throws(() => validarGym({ ...e, sesiones: [s('01', -1, 60, 8)] }), /Dato no válido/);
 });
 
 test('crear y terminar sesión', () => {
@@ -371,4 +397,111 @@ test('marcaAnterior: la mejor serie de la última vez, con decimales, y null sin
   const s = (fecha, kg) => ({ fecha, inicio: Date.parse(fecha), ejercicios: [{ ej: 'press-banca', series: [{ kg, n: 8, hecha: true }, { kg: kg + 2.5, n: 6, hecha: true }, { kg: 200, n: 1, hecha: false }] }] });
   e.sesiones = [s('2026-12-28', 60), s('2027-01-04', 62.5)];
   assert.deepEqual(marcaAnterior(e, 'press-banca'), { kg: 65, n: 6, hecha: true });
+});
+
+test('referencias medidas: los percentiles 5, 20, 50, 80 y 95 caen en su sitio', () => {
+  // Strength Level, 1RM en kg; en dominada, kg añadidos.
+  const tabla = {
+    'press-banca': { h: [51, 70, 92, 117, 144], m: [19, 31, 47, 66, 88] },
+    'sentadilla-barra': { h: [69, 94, 124, 159, 196], m: [32, 49, 72, 99, 129] },
+    'peso-muerto': { h: [82, 111, 146, 186, 228], m: [40, 60, 86, 116, 149] },
+    dominada: { h: [-2, 14, 32, 52, 73], m: [-16, -4, 9, 23, 38] },
+    'curl-barra': { h: [20, 31, 44, 60, 77], m: [8, 14, 23, 34, 47] },
+  };
+  for (const [id, porSexo] of Object.entries(tabla)) {
+    const x = ejercicio(id);
+    assert.ok(x.medido, id);
+    for (const [sexo, valores] of Object.entries(porSexo)) {
+      const peso = sexo === 'h' ? 75 : 60;
+      valores.forEach((v, i) => {
+        const t = top(x, carga(x, v, peso), { sexo, peso });
+        assert.ok(Math.abs(t - [95, 80, 50, 20, 5][i]) <= 6, `${id} ${sexo} ${v}: ${t}`);
+      });
+    }
+  }
+  assert.equal(ejercicio('flexion').medido, true);
+  assert.equal(ejercicio('zancada').medido, undefined);
+});
+
+test('series por músculo y por semana', () => {
+  assert.deepEqual(seriesPorMusculo([{ ej: 'press-banca', series: 3 }, { ej: 'inventado', series: 5 }]),
+    { pecho: 3, triceps: 1.5, hombroFrontal: 1.5 });
+  const e = base();
+  e.sesiones = [sesion('2026-12-27', [ej('press-banca', [50, 5])]), // domingo anterior
+    sesion('2026-12-28', [ej('press-banca', [50, 5], [50, 5, false])]), sesion('2027-01-03', [ej('curl-barra', [20, 8])])];
+  assert.deepEqual(seriesSemana(e, '2026-12-30'), { pecho: 1, triceps: 0.5, hombroFrontal: 0.5, biceps: 1, antebrazo: 0.5 });
+});
+
+test('programas: volumen, frecuencia, duración, descanso y repeticiones', () => {
+  const grandes = ['cuadriceps', 'isquios', 'gluteos', 'pecho', 'dorsales'];
+  const basicos = ['press-banca', 'press-cerrado', 'sentadilla-barra', 'peso-muerto', 'peso-muerto-rumano', 'hip-thrust', 'press-militar', 'remo-barra'];
+  const tresDias = [8, 5, 3];
+  const avanzado = [10, 6, 4];
+  const metas = { 'casa-fuerte': tresDias, 'mancuernas-total': tresDias, 'base-de-hierro': tresDias, 'torso-y-pierna': avanzado, 'triple-division': avanzado };
+  for (const p of PROGRAMAS) {
+    const s = seriesPorMusculo(p.rutinas.flatMap(r => r.ejercicios));
+    const llega = (m, min) => assert.ok((s[m] ?? 0) >= min, `${p.id} ${m}: ${s[m]}`);
+    if (p.id === 'arranque-en-casa') {
+      for (const m of ['cuadriceps', 'gluteos', 'pecho', 'dorsales']) llega(m, 6);
+      llega('isquios', 4);
+      llega('abdominales', 3);
+    } else {
+      const [grande, brazo, resto] = metas[p.id];
+      for (const m of grandes) llega(m, grande);
+      for (const m of ['biceps', 'triceps']) llega(m, brazo);
+      for (const m of ['hombroLateral', 'hombroPosterior', 'gemelos']) llega(m, resto);
+      assert.ok((s.abdominales ?? 0) + (s.oblicuos ?? 0) >= resto, p.id + ' core');
+    }
+    for (const [m, n] of Object.entries(s)) assert.ok(n <= 20, `${p.id} ${m}: ${n}`);
+    for (const m of grandes) assert.ok(p.rutinas.filter(r => seriesPorMusculo(r.ejercicios)[m]).length >= 2, p.id + ' días ' + m);
+    for (const r of p.rutinas) {
+      assert.ok(minutos(r.ejercicios) <= (p.id === 'arranque-en-casa' ? 40 : 70), p.id + ' ' + r.nombre);
+      for (const x of r.ejercicios) {
+        const e = ejercicio(x.ej);
+        const donde = p.id + ' ' + x.ej;
+        if (e.tipo === 'tiempo') continue;
+        assert.ok(x.objetivo >= 5 && x.objetivo <= 15, donde);
+        if (basicos.includes(x.ej)) assert.ok(x.descanso >= 90, donde);
+        else if (!['abdominales', 'oblicuos'].includes(e.musculo)) assert.ok(x.descanso >= 60, donde);
+      }
+    }
+  }
+});
+
+test('logros', () => {
+  const nada = logros(base(), '2026-12-30');
+  assert.equal(nada.length, 14);
+  assert.equal(new Set(nada.map(l => l.id)).size, 14);
+  assert.ok(nada.every(l => !l.hecho && l.avance === 0 && !('fecha' in l)));
+  const e = base();
+  e.sesiones = ['2026-11-30', '2026-12-07', '2026-12-14', '2026-12-21'].map((f, i) => sesion(f, [
+    ej('press-banca', [62 + i * 5, 5]), ej('sentadilla-barra', [77, 5]), ej('dominada', [0, i ? 1 : 0])]));
+  const de = id => logros(e, '2026-12-30').find(l => l.id === id);
+  assert.deepEqual([de('primer-entreno').hecho, de('primer-entreno').fecha], [true, '2026-11-30']);
+  assert.equal(de('entrenos-10').avance, 0.4);
+  assert.deepEqual([de('racha-4').hecho, de('racha-4').fecha, de('racha-12').avance], [true, '2026-12-21', 4 / 12]);
+  assert.deepEqual([de('banca-peso').fecha, de('primera-dominada').fecha], ['2026-12-21', '2026-12-07']);
+  assert.ok(Math.abs(de('sentadilla-peso').avance - 2 / 3) < 1e-9);
+  assert.equal(de('records-5').avance, 0.6); // banca mejora tres veces
+  assert.equal(de('semana-completa').hecho, false);
+  e.sesiones = [sesion('2026-12-28', ['sentadilla-barra', 'peso-muerto-rumano', 'hip-thrust', 'press-banca', 'jalon-pecho']
+    .map(id => ej(id, ...Array(10).fill([50, 10]))))];
+  assert.deepEqual([de('semana-completa').hecho, de('kg-10000').hecho, de('kg-100000').avance], [true, true, 0.25]);
+  e.perfil.peso = null;
+  e.sesiones[0].peso = null;
+  assert.deepEqual([de('banca-peso').hecho, de('banca-peso').avance], [false, 0]);
+});
+
+test('discos y calentamiento', () => {
+  assert.deepEqual(discos(100), { lado: [25, 15], sobra: 0 });
+  assert.deepEqual(discos(62.5), { lado: [20, 1.25], sobra: 0 });
+  assert.deepEqual(discos(61), { lado: [20], sobra: 1 });
+  assert.deepEqual(discos(20), { lado: [], sobra: 0 });
+  assert.deepEqual(discos(15), { lado: [], sobra: 0, bajoBarra: true });
+  assert.deepEqual(discos(45, 15), { lado: [15], sobra: 0 });
+  const banca = ejercicio('press-banca');
+  assert.deepEqual(calentamiento(100, banca), [{ kg: 20, n: 10 }, { kg: 50, n: 5 }, { kg: 70, n: 3 }, { kg: 85, n: 1 }]);
+  assert.deepEqual(calentamiento(40, banca), [{ kg: 20, n: 10 }, { kg: 27.5, n: 3 }, { kg: 35, n: 1 }]);
+  assert.deepEqual(calentamiento(37.5, banca), []);
+  assert.deepEqual(calentamiento(100, ejercicio('prensa')), []);
 });
