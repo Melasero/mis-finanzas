@@ -1,7 +1,7 @@
 // Mapa muscular dibujado a mano. Solo se define la mitad derecha del dibujo; la izquierda es su espejo.
 // Los colores van por atributo (la CSP no permite style). Lienzo: eje del cuerpo en x = 0, 420 de alto.
 const SVG = 'http://www.w3.org/2000/svg';
-const RELLENO = '#0b0b0c', LINEA = '#f2f2f2';
+const RELLENO = '#150f1e', LINEA = '#f6f2fb';
 
 // Silueta: cabeza, cuerpo, mano y pie.
 const SILUETA = [

@@ -97,8 +97,10 @@ function fila({ ic, color, titulo, sub, valor, alTocar, claseSub = 'suave', atri
 }
 const lista = (...filas) => h('ul', { class: 'lista' }, filas);
 const grupo = (titulo, ...filas) => h('section', { class: 'modulo' }, h('h2', { class: 'etiqueta' }, titulo), h('ul', { class: 'lista bloques' }, filas));
-const vacioCaja = (ic, titulo, detalle, ...acciones) => h('section', { class: 'vacio' },
-  punto(ic), h('h2', {}, titulo), h('p', { class: 'suave' }, detalle), acciones);
+// La chica acompaña; el dato siempre va además en texto.
+const chica = (gesto, clase = '') => h('img', { class: 'chica ' + clase, src: `chica/${gesto}.svg`, alt: '', width: 400, height: 400, decoding: 'async' });
+const vacioCaja = (gesto, titulo, detalle, ...acciones) => h('section', { class: 'vacio' },
+  gesto && chica(gesto, 'media'), h('h2', {}, titulo), h('p', { class: 'suave' }, detalle), acciones);
 const boton = (rotulo, alTocar, clase, ic) => h('button', { type: 'button', class: clase, onclick: alTocar }, ic && icono(ic), rotulo);
 
 // ---------- guardado ----------
@@ -450,9 +452,17 @@ const hojaCuadre = () => abrirHoja('Ajustar con mi dinero real', formCuadre('Gua
 
 function portadaInicio(hoy) {
   const d = disponible(estado, hoy);
-  const medidor = (opciones, ...centro) => anillo({ arco: true, tam: 280, grosor: 14, ...opciones }, ...centro);
+  // El arco rodea a la chica como un halo; flota según el reloj para que repintar no reinicie el movimiento.
+  const halo = (opciones, gesto) => {
+    const img = chica(gesto);
+    img.style.animationDelay = `-${Date.now() % 5000}ms`;
+    const el = anillo({ arco: true, tam: 220, grosor: 8, ...opciones }, img);
+    el.classList.add('halo');
+    return el;
+  };
   if (!d.cuadre && !estado.ajustes.sueldo && !d.ingresos) {
-    return portada('azul', medidor({ parte: 0, titulo: 'Falta tu sueldo' }, h('h2', {}, 'Falta tu sueldo'), h('p', { class: 'suave' }, 'Con él te digo cuánto gastar cada día.')),
+    return portada('azul', halo({ parte: 0, titulo: 'Falta tu sueldo' }, 'normal'), h('h2', { class: 'globo ritmo' }, 'Falta tu sueldo'),
+      h('p', { class: 'suave' }, 'Con él te digo cuánto gastar cada día.'),
       boton('Poner mi sueldo', () => { ir('ajustes'); hojaSueldo(); }, 'principal'));
   }
   const noAlcanza = d.disponible < 0;
@@ -463,8 +473,10 @@ function portadaInicio(hoy) {
   const monto = noAlcanza ? -d.disponible : Math.abs(d.hoy);
   const frase = noAlcanza ? 'No alcanza para todo' : pasado ? 'Mañana se reparte de nuevo' : parte < marca - 0.1 ? 'Vas un poco rápido' : 'Vas bien';
   return portada(tono,
-    medidor({ parte, marca, color, titulo: `${rotulo} ${soles(monto)}. ${frase}.` },
-      h('span', { class: 'etiqueta' }, rotulo), cifra(monto), h('span', { class: 'ritmo' }, frase)),
+    halo({ parte, marca, color, titulo: `${rotulo} ${soles(monto)}. ${frase}.` },
+      noAlcanza || pasado ? 'preocupada' : frase === 'Vas bien' ? 'feliz' : 'normal'),
+    h('p', { class: 'globo ritmo' }, frase),
+    h('span', { class: 'etiqueta' }, rotulo), cifra(monto),
     h('p', { class: 'suave' }, noAlcanza ? '' : `Quedan ${soles(d.disponible)} · `, `${noAlcanza ? (d.dias === 1 ? 'Falta' : 'Faltan') : d.dias === 1 ? 'falta' : 'faltan'} ${plural(d.dias, 'día', 'días')}`),
     boton('Ver detalle', () => hojaMes(d), 'enlace'));
 }
@@ -521,25 +533,25 @@ function proximos(hoy) {
         p.vencido ? `Vencido (era el ${verFecha(p.fecha)})` : p.dias === 0 ? 'Vence hoy' : `${enCuanto(p.dias)} · ${verFecha(p.fecha)}`))))));
 }
 
+let masMes = false; // «Más de este mes» sigue abierto al repintar
 function vistaInicio() {
   const hoy = fechaHoy();
   const hayDatos = estado.ajustes.sueldo || estado.movimientos.length || estado.deudas.length || estado.metas.length || estado.gastosFijos.length;
   const desdeCopia = estado.ultimaCopia ?? estado.creado;
   const movs = recientes();
+  const extras = [movs.length > 0 && semana(hoy), enQueSeVa(hoy), estado.movimientos.length > 0 && moduloHormiga(hoy)].filter(Boolean);
   return [
     h('h1', { class: 'solo-lector' }, 'Mis Finanzas'),
     portadaInicio(hoy),
     accesos(),
     (hayDatos || gym.tieneDatos()) && desdeCopia && diasEntre(desdeCopia, hoy) >= 14 && h('section', { class: 'aviso-copia' },
       punto('alerta', 'var(--mostaza)'), h('p', {}, 'Hace rato que no guardas una copia.'), boton('Guardar copia', guardarCopia)),
-    movs.length > 0 && semana(hoy),
-    enQueSeVa(hoy),
     proximos(hoy),
-    estado.movimientos.length > 0 && moduloHormiga(hoy),
     h('div', { class: 'mosaicos' }, bot.mosaico(), gym.tarjetaInicio()),
+    extras.length > 0 && h('details', { class: 'mas-mes', open: masMes, ontoggle: e => { masMes = e.target.open; } }, h('summary', {}, 'Más de este mes'), extras),
     modulo('Movimientos', movs.length > 0 && [`Ver todos (${movs.length})`, () => abrirHoja('Todos los movimientos', porDia(recientes()))],
-      movs.length ? porDia(movs.slice(0, 6))
-        : vacioCaja('recibo', 'Sin movimientos todavía', 'Toca el botón + cada vez que gastes.', boton('Anotar un gasto', () => hojaMovimiento(), 'principal'))),
+      movs.length ? porDia(movs.slice(0, 3))
+        : vacioCaja(null, 'Sin movimientos todavía', 'Toca el botón + cada vez que gastes.', boton('Anotar un gasto', () => hojaMovimiento(), 'principal'))),
   ];
 }
 
@@ -793,7 +805,7 @@ function vistaDeudas() {
   const total = estado.deudas.reduce((t, d) => t + d.saldo, 0);
   const titulo = h('h1', { class: 'solo-lector' }, 'Deudas');
   if (!estado.deudas.length) {
-    return [titulo, vacioCaja('tarjeta', 'Sin deudas anotadas', 'Anota lo que debes y te armo un plan para salir.',
+    return [titulo, vacioCaja('normal', 'Sin deudas anotadas', 'Anota lo que debes y te armo un plan para salir.',
       boton('Agregar deuda', () => hojaDeuda(), 'principal', 'mas'))];
   }
   const vivas = estado.deudas.some(d => d.saldo > 0);
@@ -908,7 +920,7 @@ function vistaAhorro() {
             anilloMeta(m, 92), h('span', {}, m.nombre), h('strong', {}, soles(tiene)), h('span', { class: 'suave' }, `de ${soles(m.objetivo)}`)),
           h('button', { type: 'button', class: 'aportar', 'aria-label': `Aportar a ${m.nombre}`, onclick: () => hojaAporte(m, 1) }, icono('mas'), 'Aportar'));
       })))
-      : vacioCaja('objetivo', 'Tu primer paso: un fondo de emergencia', 'Con S/ 1,000 guardados, un imprevisto no se vuelve deuda.',
+      : vacioCaja('normal', 'Tu primer paso: un fondo de emergencia', 'Con S/ 1,000 guardados, un imprevisto no se vuelve deuda.',
         boton('Crear esta meta', () => guardarItem('metas', { id: nuevoId(), nombre: 'Fondo de emergencia', objetivo: 100000 }), 'principal'),
         boton('Otra meta', () => hojaMeta(), 'enlace')),
     h('ul', { class: 'lista bloques' }, filaReserva()),
@@ -1087,15 +1099,15 @@ function vistaBienvenida() {
   };
   const saltar = boton('Saltar por ahora', avanzar, 'enlace saltar');
   const siguiente = h('div', { class: 'botones' }, boton('Siguiente', avanzar, 'principal'));
-  const cabeza = (ic, titulo) => h('header', { class: 'heroe azul' },
+  const cabeza = (gesto, titulo) => h('header', { class: 'heroe azul' },
     h('div', { class: 'pasos-barra', 'aria-hidden': 'true' }, [1, 2, 3, 4].map(n => h('span', { class: n <= paso ? 'hecho' : null }))),
-    punto(ic), h('p', { class: 'etiqueta' }, `Paso ${paso} de 4`), h('h1', { class: 'titular' }, titulo));
+    chica(gesto, 'bienvenida'), h('p', { class: 'etiqueta' }, `Paso ${paso} de 4`), h('h1', { class: 'titular' }, titulo));
   if (paso === 1) {
-    return [cabeza('billetera', 'Hola. Vamos a ordenar tu plata, sin complicarnos.'), formSueldo('Siguiente', avanzar, false), saltar];
+    return [cabeza('feliz', 'Hola. Vamos a ordenar tu plata, sin complicarnos.'), formSueldo('Siguiente', avanzar, false), saltar];
   }
-  if (paso === 2) return [cabeza('recibo', '¿Qué pagas fijo cada mes?'), seccionFijos(), siguiente, saltar];
-  if (paso === 4) return [cabeza('billete', 'Último paso: tu dinero de hoy'), formCuadre('Empezar', avanzar), saltar];
-  return [cabeza('tarjeta', '¿A quién le debes?'),
+  if (paso === 2) return [cabeza('normal', '¿Qué pagas fijo cada mes?'), seccionFijos(), siguiente, saltar];
+  if (paso === 4) return [cabeza('feliz', 'Último paso: tu dinero de hoy'), formCuadre('Empezar', avanzar), saltar];
+  return [cabeza('normal', '¿A quién le debes?'),
     estado.deudas.length > 0 && h('ul', { class: 'lista bloques' }, estado.deudas.map(d => fila({ ic: ICONOS_DEUDA[d.tipo], titulo: d.nombre, valor: soles(d.saldo), alTocar: () => hojaDeuda(d) }))),
     h('div', { class: 'botones' }, boton('Agregar deuda', () => hojaDeuda(), null, 'mas')),
     siguiente, saltar];
@@ -1103,7 +1115,7 @@ function vistaBienvenida() {
 
 function vistaDanado() {
   return [
-    vacioCaja('alerta', 'No pude leer tus datos', 'No los he tocado. Primero descarga lo que hay y después restaura una copia que hayas guardado antes.',
+    vacioCaja('preocupada', 'No pude leer tus datos', 'No los he tocado. Primero descarga lo que hay y después restaura una copia que hayas guardado antes.',
       boton('Descargar datos dañados', () => descargar('mis-finanzas-danado.json', danado), 'principal', 'descargar')),
     campoRestaurar(),
     h('div', { class: 'botones borrar' }, boton('Empezar de cero', borrarTodo, 'peligro')),
@@ -1126,10 +1138,10 @@ const gym = crearGimnasio({
   plural, nuevoId, descargar, repintar: render,
   finanzas: () => estado,
   anotarGasto: () => hojaMovimiento(null, 'gym'),
-  mostrar,
+  chica, mostrar,
 });
 const bot = crearBot({
-  h, $, abrirHoja, cerrarHoja, toast, formulario, campo, plural, repintar: render, mostrar,
+  h, $, abrirHoja, cerrarHoja, toast, formulario, campo, plural, repintar: render, chica, mostrar,
   oculto: () => estado.ajustes.ocultar,
   visible: () => (areaActual() === 'bot' ? 'bot' : listo() && seccion === 'finanzas' && vista === 'inicio' ? 'inicio' : null),
 });

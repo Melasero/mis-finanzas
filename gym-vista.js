@@ -13,8 +13,8 @@ const EJ_ACTUAL = 'misfinanzas-gym-ej';
 const CRONO = 'misfinanzas-gym-crono';
 const MUSCULOS = Object.assign({}, ...Object.values(GRUPOS).map(g => g.musculos));
 const DIAS = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado', 'Domingo'];
-const ACENTO = '#4a85e5';
-const SECUNDARIO = '#244d90';
+const ACENTO = '#9b7bf0';
+const SECUNDARIO = '#4b3879';
 const SVG = 'http://www.w3.org/2000/svg';
 
 const TRAZOS = {
@@ -114,8 +114,8 @@ let nInsignia = 0; // id único del degradado en cada instancia
 function insignia(r, clase = '') {
   const svg = (...hijos) => s('svg', { viewBox: '0 0 100 104', class: 'insignia ' + clase, role: 'img', 'aria-label': nombreRango(r) }, ...hijos);
   if (!r) {
-    return svg(s('polygon', { points: puntos(regular(6, 40)), fill: 'none', stroke: '#3a3a3a', 'stroke-width': 4, 'stroke-linejoin': 'round' }),
-      s('polygon', { points: ESTRELLA, fill: '#6e6e73' }));
+    return svg(s('polygon', { points: puntos(regular(6, 40)), fill: 'none', stroke: '#32284a', 'stroke-width': 4, 'stroke-linejoin': 'round' }),
+      s('polygon', { points: ESTRELLA, fill: '#6f6488' }));
   }
   const { color, color2 } = RANGOS[posicion(r)];
   const id = 'g' + nInsignia++;
@@ -153,7 +153,7 @@ function hexagonos(hechos, r) {
   return s('svg', { viewBox: '0 0 218 22', class: 'hexagonos', role: 'img', 'aria-label': `Ejercicios clasificados: ${hechos} de 10` },
     ...Array.from({ length: 10 }, (_, i) => s('polygon', {
       points: regular(6, 9).map(([x, y]) => `${(x - 39 + i * 22).toFixed(1)},${(y - 33).toFixed(1)}`).join(' '),
-      fill: i < hechos && r ? r.color : 'none', stroke: i < hechos && r ? r.color : '#3a3a3a', 'stroke-width': 1.5, 'stroke-linejoin': 'round',
+      fill: i < hechos && r ? r.color : 'none', stroke: i < hechos && r ? r.color : '#32284a', 'stroke-width': 1.5, 'stroke-linejoin': 'round',
     })));
 }
 const conRango = (el, r) => {
@@ -167,7 +167,7 @@ const conRango = (el, r) => {
 
 export function crearGimnasio({
   h, $, abrirHoja, cerrarHoja, toast, avisar, formulario, campo, selector, soles, fechaHoy, verFecha,
-  plural, nuevoId, finanzas, anotarGasto, descargar, mostrar, repintar,
+  plural, nuevoId, finanzas, anotarGasto, descargar, mostrar, repintar, chica,
 }) {
   let gym = vacioGym();
   let danado = null; // texto guardado que no se pudo leer; mientras exista no se escribe nada
@@ -236,7 +236,7 @@ export function crearGimnasio({
     const cuenta = g => programa.rutinas[indice].ejercicios.filter(x => infoEj(x.ej).musculo in GRUPOS[g].musculos).length;
     return Object.keys(GRUPOS).reduce((a, g) => (cuenta(g) > cuenta(a) ? g : a));
   };
-  const cabecera = (titulo, derecha) => h('header', { class: 'cabecera' }, h('h1', {}, titulo), derecha);
+  const cabecera = (titulo, derecha, antes) => h('header', { class: 'cabecera' }, antes, h('h1', {}, titulo), derecha);
   const segmentos = (hechos, total, etiqueta) => h('div', { class: 'segmentos', role: 'img', 'aria-label': `${etiqueta}: ${hechos} de ${total}` },
     Array.from({ length: total }, (_, i) => h('span', { class: i < hechos ? 'lleno' : null })));
   const dosLados = (lista, clase) => h('div', { class: 'dos-lados ' + clase, role: 'img', 'aria-label': 'Músculos: ' + (nombresMusculos(lista) || 'ninguno') },
@@ -261,7 +261,7 @@ export function crearGimnasio({
     const grosor = Math.min(24, hueco - 6);
     const dibujo = puntos.map((p, i) => (tipo === 'barras'
       ? s('rect', { x: x(i) - grosor / 2, y: p.valor ? y(p.valor) : alto - 9, width: grosor, height: p.valor ? Math.max(2, alto - 8 - y(p.valor)) : 1, rx: p.valor ? 4 : 0, fill: ACENTO })
-      : s('circle', { cx: x(i), cy: y(p.valor), r: 4, fill: ACENTO, stroke: '#1a1a1b', 'stroke-width': 2 })));
+      : s('circle', { cx: x(i), cy: y(p.valor), r: 4, fill: ACENTO, stroke: '#17111f', 'stroke-width': 2 })));
     const zonas = puntos.map((p, i) => {
       const z = s('rect', { x: x(i) - hueco / 2, y: 0, width: hueco, height: alto, fill: 'transparent', tabindex: 0, class: 'zona', role: 'img', 'aria-label': `${p.etiqueta}: ${p.texto}` });
       for (const ev of ['click', 'focus', 'pointerenter']) z.addEventListener(ev, () => { lectura.textContent = `${p.etiqueta}: ${p.texto}`; });
@@ -270,7 +270,7 @@ export function crearGimnasio({
     return h('figure', { class: 'grafica' },
       h('figcaption', {}, titulo),
       s('svg', { viewBox: `0 0 ${ancho} ${alto}`, role: 'group', 'aria-label': titulo },
-        s('line', { x1: 0, x2: ancho, y1: alto - 8, y2: alto - 8, stroke: '#292929' }),
+        s('line', { x1: 0, x2: ancho, y1: alto - 8, y2: alto - 8, stroke: '#2a2138' }),
         ...(tipo === 'linea' ? [s('polyline', { points: puntos.map((p, i) => `${x(i)},${y(p.valor)}`).join(' '), fill: 'none', stroke: ACENTO, 'stroke-width': 2 })] : []),
         ...dibujo, ...zonas),
       h('div', { class: 'eje' }, h('span', {}, puntos[0].etiqueta), h('span', {}, puntos.length > 1 ? ultimo.etiqueta : '')),
@@ -391,7 +391,7 @@ export function crearGimnasio({
     cuerpo.toggle('gym', activo);
     cuerpo.toggle('en-entreno', enEntreno);
     cuerpo.toggle('descansando', enEntreno && Boolean(gym.activa?.descanso));
-    for (const [m, original] of temas) m.content = activo ? (enEntreno ? '#000000' : '#121212') : original;
+    for (const [m, original] of temas) m.content = activo ? '#0e0a15' : original;
     $('#barra-gym').hidden = !activo || enEntreno || Boolean(resultado) || danado !== null;
     const banda = $('#banda-gym');
     banda.hidden = !activo || enEntreno || !gym.activa || Boolean(resultado);
@@ -519,7 +519,7 @@ export function crearGimnasio({
       ];
     }
     return [
-      cabecera('Entreno', chipRacha()),
+      cabecera('Entreno', chipRacha(), chica(cal && (cal.siguiente?.fecha === hoy || cal.semanas[cal.semana - 1].every(d => d.estado === 'hecho')) ? 'feliz' : 'normal', 'chiquita')),
       !conPerfil() && !luego() && h('section', { class: 'tarjeta azulada' },
         h('h2', {}, 'Tus datos para los rangos'),
         h('p', { class: 'suave' }, 'Con tu sexo y peso corporal calculo tus rangos de fuerza; puedes entrenar sin ellos.'),
@@ -833,6 +833,7 @@ export function crearGimnasio({
       return `${que} ${num(x.valor)} ${unidad}` + (x.antes != null ? ` (antes ${num(x.antes)})` : '');
     };
     return [h('div', { class: 'resultado' },
+      chica('feliz', 'media'),
       h('p', { class: 'etiqueta' }, 'Entreno guardado'),
       h('h1', {}, r.sesion.nombre),
       r.subidas.map(u => conRango(h('section', { class: 'logro' },
@@ -1159,7 +1160,7 @@ export function crearGimnasio({
   function mapaCalor(hoy) {
     const dias = constancia(gym, hoy, 12);
     const activos = dias.filter(d => d.series > 0);
-    const color = n => (!n ? '#292929' : n < 8 ? SECUNDARIO : n < 16 ? ACENTO : '#a9c7f5');
+    const color = n => (!n ? '#2a2138' : n < 8 ? SECUNDARIO : n < 16 ? ACENTO : '#c4b0ff');
     return [
       h('p', { class: 'suave' }, `${plural(activos.length, 'día', 'días')} con entreno en las últimas 12 semanas.`),
       s('svg', { viewBox: `0 0 ${Math.ceil(dias.length / 7) * 20} 140`, class: 'calor', role: 'img', 'aria-label': activos.length ? 'Días entrenados: ' + activos.map(d => `${verFecha(d.fecha)}, ${d.series} series`).join('; ') : 'Sin entrenos en 12 semanas' },

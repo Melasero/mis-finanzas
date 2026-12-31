@@ -173,8 +173,10 @@ const ESTADOS = {
   falta_alpaca: ['ambar', 'Falta conectar su cuenta'], error: ['rojo', 'Con problemas'],
 };
 const estadoDe = b => (cargando(b) ? ['gris', 'Cargando…'] : ESTADOS[b.error !== null ? 'error' : b.estado]);
+// El gesto de la chica según el tono de la portada: sin datos o parado duerme, un problema la preocupa.
+export const gestoBot = (tono, b) => (tono === 'gris' || (b.error === null && b.estado === 'parado') ? 'dormida' : tono === 'bien' ? 'feliz' : 'preocupada');
 
-export function crearBot({ h, $, abrirHoja, cerrarHoja, toast, formulario, campo, plural, oculto, repintar, mostrar, visible }) {
+export function crearBot({ h, $, abrirHoja, cerrarHoja, toast, formulario, campo, plural, oculto, repintar, mostrar, visible, chica }) {
   let conexion = null;      // { url, ultimo, momento }
   let enLinea = null;       // null: todavía no se sabe
   let fallo = '';
@@ -355,7 +357,7 @@ export function crearBot({ h, $, abrirHoja, cerrarHoja, toast, formulario, campo
       h('span', {}, h('strong', {}, titulo), h('span', { class: 'suave' }, detalle)));
     return [
       h('header', { class: 'bot-portada bien' },
-        h('span', { class: 'bot-circulo grande-circulo' }, icono('enlace')),
+        chica('dormida', 'media'),
         h('h1', {}, 'Conecta tu bot'),
         h('p', { class: 'suave' }, 'Míralo y manéjalo desde aquí.')),
       h('ol', { class: 'bot-pasos' },
@@ -569,7 +571,7 @@ export function crearBot({ h, $, abrirHoja, cerrarHoja, toast, formulario, campo
       return h('div', { class: 'bot-esqueleto', role: 'status' }, h('p', { class: 'suave' }, `Cargando ${b.nombre}…`), h('span', {}), h('span', {}), h('span', {}));
     }
     if (b.error !== null) {
-      return h('div', { class: 'bot-vacio' }, h('span', { class: 'bot-circulo ambar' }, icono('alerta')),
+      return h('div', { class: 'bot-vacio' },
         h('h2', {}, `${b.nombre} no responde bien`), h('p', { class: 'suave' }, dicho(b.error)));
     }
     const d = b.cuenta.datos;
@@ -588,9 +590,9 @@ export function crearBot({ h, $, abrirHoja, cerrarHoja, toast, formulario, campo
       manejo(b, sinRed),
       avisos.length > 0 && h('ul', { class: 'bot-avisos' }, avisos.map((a, i) => h('li', {},
         filaBoton(`aviso-${i}`, () => hojaTexto('Aviso', h('p', {}, dicho(a))), icono('alerta'), h('span', { class: 'bot-dos' }, dicho(a)))))),
-      !d ? h('div', { class: 'bot-vacio' }, h('span', { class: 'bot-circulo' }, icono('reloj')),
+      !d ? h('div', { class: 'bot-vacio' },
         h('h2', {}, 'Todavía sin datos de la cuenta'), h('p', { class: 'suave' }, 'Aparecerán cuando el bot pueda leerla.'))
-        : sinCompras && b.evolucion.length < 2 ? h('div', { class: 'bot-vacio' }, h('span', { class: 'bot-circulo' }, icono('semilla')),
+        : sinCompras && b.evolucion.length < 2 ? h('div', { class: 'bot-vacio' },
           h('h2', {}, 'Todavía no ha comprado'), cifra(d.capital, 'bot-cifra-media'),
           h('p', { class: 'suave' }, dicho((d.aviso_sin_compras ?? 'Comprará en su próxima revisión.').replace(/^Aún no ha comprado\. /, '').replace(' (lunes a viernes)', ''))))
           : [modulo(b.nombre, cifra(d.capital, 'bot-cifra-media'), variacion(d.ganancia, d.ganancia === null || d.capital <= d.ganancia ? null : (d.ganancia / (d.capital - d.ganancia)) * 100),
@@ -617,7 +619,7 @@ export function crearBot({ h, $, abrirHoja, cerrarHoja, toast, formulario, campo
     const enlaceConexion = h('button', { type: 'button', class: 'enlace bot-conexion', 'data-bot': 'conexion', onclick: hojaConexion }, 'Conexión');
     if (!datos) {
       return [h('header', { class: 'bot-portada gris' },
-        h('span', { class: 'bot-circulo grande-circulo' }, icono('wifi')),
+        chica('dormida', 'media'),
         h('h1', {}, enLinea === false || permiso === 'denied' || permiso === 'prompt' ? 'Sin datos todavía' : 'Buscando tu PC…'),
         estadoRed()), enlaceConexion];
     }
@@ -629,6 +631,7 @@ export function crearBot({ h, $, abrirHoja, cerrarHoja, toast, formulario, campo
       : `Actualizado ${hace(conexion.momento)}${atrasados ? ' · actualizando…' : datos.bots.some(b => b.desactualizado) ? ' · precios atrasados' : ''}`;
     return [
       h('header', { class: `bot-portada ${tono}` },
+        chica(gestoBot(tono, actual), 'media'),
         h('p', { class: 'etiqueta' }, r && r.total > 1 ? 'Capital de tus bots' : 'Capital de tu bot'),
         r ? [cifra(r.capital, 'bot-cifra'), variacion(r.ganancia, r.pct)] : h('p', { class: 'bot-cifra' }, '—'),
         r?.real > 0 && h('p', { class: 'bot-chip real' }, 'DINERO REAL'),

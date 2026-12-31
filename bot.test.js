@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { validarEnlace, validarRespuesta, conservar, resumen, ordenarBots, hace, tapar, camino } from './bot-vista.js';
+import { validarEnlace, validarRespuesta, conservar, resumen, ordenarBots, hace, tapar, camino, gestoBot } from './bot-vista.js';
 
 const TOKEN = 'token_inventado-de_prueba_123456';
 
@@ -100,4 +100,13 @@ test('los pasos a dinero real se validan y se cuentan', () => {
   assert.deepEqual(camino([paso(true), paso(false), paso(false)]), { hechos: 1, listo: false });
   assert.deepEqual(camino([paso(true), paso(true), paso(false)]), { hechos: 2, listo: true });
   assert.equal(camino([paso(false)]).listo, false);
+});
+
+test('la chica duerme sin datos o parado y se preocupa con un problema', () => {
+  const b = { error: null, estado: 'trabajando' };
+  assert.equal(gestoBot('bien', b), 'feliz');
+  assert.equal(gestoBot('gris', b), 'dormida');
+  assert.equal(gestoBot('rojo', { error: null, estado: 'parado' }), 'dormida');
+  assert.equal(gestoBot('rojo', { error: 'x' }), 'preocupada');
+  assert.equal(gestoBot('ambar', { error: null, estado: 'freno' }), 'preocupada');
 });
