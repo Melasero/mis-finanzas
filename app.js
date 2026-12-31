@@ -1005,12 +1005,13 @@ function vistaDanado() {
 // ---------- gimnasio y bot ----------
 let seccion = 'finanzas'; // área de arriba: finanzas, bot o gym
 const listo = () => !danado && estado.bienvenida;
+const enBot = () => !danado && seccion === 'bot'; // el bot no necesita la bienvenida de finanzas
 function mostrar(destino) {
   const entra = destino === 'bot' && seccion !== 'bot';
   seccion = destino;
   render();
   scrollTo(0, 0);
-  if (entra && listo()) bot.entrar();
+  if (entra && !danado) bot.entrar();
 }
 const gym = crearGimnasio({
   h, $, abrirHoja, cerrarHoja, toast, avisar, formulario, campo, selector, soles, fechaHoy, verFecha,
@@ -1022,7 +1023,7 @@ const gym = crearGimnasio({
 const bot = crearBot({
   h, $, abrirHoja, cerrarHoja, toast, formulario, campo, plural, repintar: render, mostrar,
   oculto: () => estado.ajustes.ocultar,
-  visible: () => (!listo() ? null : seccion === 'bot' ? 'bot' : seccion === 'finanzas' && vista === 'inicio' ? 'inicio' : null),
+  visible: () => (enBot() ? 'bot' : listo() && seccion === 'finanzas' && vista === 'inicio' ? 'inicio' : null),
 });
 
 // ---------- pantalla ----------
@@ -1034,8 +1035,8 @@ const alternarOjo = () => cambiar(e => { e.ajustes.ocultar = !e.ajustes.ocultar;
 function render() {
   const { ocultar } = estado.ajustes;
   document.body.classList.toggle('oculto', ocultar);
-  const bienvenida = !danado && !estado.bienvenida;
-  const area = listo() ? seccion : 'finanzas';
+  const bienvenida = !danado && !estado.bienvenida && !enBot();
+  const area = listo() || enBot() ? seccion : 'finanzas';
   const fn = danado ? vistaDanado : bienvenida ? vistaBienvenida : area === 'gym' ? gym.vista : area === 'bot' ? bot.vista : VISTAS[vista];
   const main = $('#vista');
   const carrusel = $('.pagos')?.scrollLeft;
@@ -1049,7 +1050,8 @@ function render() {
     main.classList.add('entra');
   }
   gym.marco(area === 'gym');
-  $('#areas').hidden = !listo();
+  $('#areas').hidden = Boolean(danado);
+  $('[data-area=gym]').hidden = !listo();
   $('#barra').hidden = !listo() || area !== 'finanzas';
   $('#ojo').setAttribute('aria-pressed', String(ocultar));
   $('#ojo').setAttribute('aria-label', ocultar ? 'Mostrar montos' : 'Ocultar montos');
