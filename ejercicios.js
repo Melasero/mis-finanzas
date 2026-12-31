@@ -199,7 +199,7 @@ const r = (nombre, ...filas) => ({ nombre, ejercicios: filas.map(([ej, series, o
 
 export const PROGRAMAS = [
   {
-    id: 'arranque-en-casa', nombre: 'Arranque en casa', equipo: 'casa', semanas: 4, dias: [0, 3],
+    id: 'arranque-en-casa', nombre: 'Arranque en casa', equipo: 'casa', foto: 'casa1', semanas: 4, dias: [0, 3],
     descripcion: 'Dos días de cuerpo completo sin equipo para agarrar el hábito.',
     rutinas: [
       r('Cuerpo completo A', ['sentadilla', 3, 15, 60], ['flexion-inclinada', 3, 10, 60], ['puente-gluteos', 3, 15, 60], ['remo-mesa', 3, 8, 75], ['plancha', 3, 30, 45]),
@@ -207,7 +207,7 @@ export const PROGRAMAS = [
     ],
   },
   {
-    id: 'casa-fuerte', nombre: 'Casa fuerte', equipo: 'casa', semanas: 4, dias: [0, 2, 4],
+    id: 'casa-fuerte', nombre: 'Casa fuerte', equipo: 'casa', foto: 'casa2', semanas: 4, dias: [0, 2, 4],
     descripcion: 'Tres días sin equipo: piernas, empuje y espalda con core.',
     rutinas: [
       r('Piernas', ['sentadilla-bulgara', 3, 10, 90], ['zancada', 3, 16, 60], ['puente-una-pierna', 3, 12, 60], ['sentadilla-cosaco', 3, 10, 60], ['elevacion-talon-una-pierna', 3, 15, 45]),
@@ -216,7 +216,7 @@ export const PROGRAMAS = [
     ],
   },
   {
-    id: 'mancuernas-total', nombre: 'Mancuernas al completo', equipo: 'mancuernas', semanas: 4, dias: [0, 2, 4],
+    id: 'mancuernas-total', nombre: 'Mancuernas al completo', equipo: 'mancuernas', foto: 'mancuernas', semanas: 4, dias: [0, 2, 4],
     descripcion: 'Tres días de cuerpo completo con un par de mancuernas.',
     rutinas: [
       r('Día A', ['sentadilla-goblet', 4, 10, 90], ['press-mancuernas', 3, 10, 90], ['remo-mancuerna', 3, 10, 75], ['elevaciones-laterales', 3, 12, 60], ['curl-mancuernas', 3, 12, 60], ['crunch', 3, 20, 45]),
@@ -225,7 +225,7 @@ export const PROGRAMAS = [
     ],
   },
   {
-    id: 'base-de-hierro', nombre: 'Base de hierro', equipo: 'gimnasio', semanas: 4, dias: [0, 2, 4],
+    id: 'base-de-hierro', nombre: 'Base de hierro', equipo: 'gimnasio', foto: 'gimnasio', semanas: 4, dias: [0, 2, 4],
     descripcion: 'Cuerpo completo tres días, centrado en los básicos con barra.',
     rutinas: [
       r('Sentadilla', ['sentadilla-barra', 4, 6, 150], ['press-banca', 4, 8, 120], ['jalon-pecho', 3, 10, 90], ['curl-femoral', 3, 12, 75], ['plancha', 3, 40, 60]),
@@ -234,7 +234,7 @@ export const PROGRAMAS = [
     ],
   },
   {
-    id: 'torso-y-pierna', nombre: 'Torso y pierna', equipo: 'gimnasio', semanas: 4, dias: [0, 1, 3, 4],
+    id: 'torso-y-pierna', nombre: 'Torso y pierna', equipo: 'gimnasio', foto: 'espalda', semanas: 4, dias: [0, 1, 3, 4],
     descripcion: 'Cuatro días alternando tren superior e inferior.',
     rutinas: [
       r('Torso pesado', ['press-banca', 4, 6, 150], ['remo-barra', 4, 8, 120], ['press-militar', 3, 8, 120], ['jalon-pecho', 3, 10, 90], ['curl-barra', 3, 10, 60], ['press-cerrado', 3, 10, 90]),
@@ -244,7 +244,7 @@ export const PROGRAMAS = [
     ],
   },
   {
-    id: 'triple-division', nombre: 'Triple división', equipo: 'gimnasio', semanas: 4, dias: [0, 1, 2, 3, 4, 5],
+    id: 'triple-division', nombre: 'Triple división', equipo: 'gimnasio', foto: 'brazos', semanas: 4, dias: [0, 1, 2, 3, 4, 5],
     descripcion: 'Empuje, tirón y pierna dos veces por semana. Para quien ya entrena seguido.',
     rutinas: [
       r('Empuje A', ['press-banca', 4, 6, 150], ['press-hombro-mancuernas', 3, 10, 90], ['contractora', 3, 12, 60], ['elevaciones-laterales', 3, 15, 60], ['triceps-polea', 3, 12, 60]),

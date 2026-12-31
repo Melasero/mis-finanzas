@@ -1,0 +1,636 @@
+// El bot de trading de la PC: se lee y se maneja por la red de la casa. Nada de lo que llega se pinta sin validar.
+import { curva } from './graficas.js';
+import { parsearMonto } from './finanzas.js';
+
+const CLAVE = 'misfinanzas-bot';
+// La primera lectura tras encender la PC tarda, y una acción puede ocuparla un minuto.
+const ESPERA_GET = 15000, ESPERA_POST = 70000;
+const PRONTO = 4000, INTENTOS = 5; // mientras un bot responde «Cargando…»
+const CADA = 15000;
+const TOPE = 500_000; // caracteres; la respuesta real pesa unas decenas de miles
+
+// ---------- funciones puras ----------
+export function validarEnlace(texto) {
+  if (typeof texto !== 'string' || texto.length > 220) return null;
+  const enlace = texto.trim();
+  const m = /^http:\/\/(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3}):([1-9]\d{0,4})\/[A-Za-z0-9_-]{16,128}\/$/.exec(enlace);
+  if (!m) return null;
+  const octetos = m.slice(1, 5);
+  if (octetos.some(o => String(Number(o)) !== o || Number(o) > 255) || Number(m[5]) > 65535) return null;
+  const [a, b] = octetos.map(Number);
+  const privada = a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || octetos.join('.') === '127.0.0.1';
+  return privada ? enlace : null;
+}
+
+const mal = () => { throw new Error('respuesta rara'); };
+const objeto = v => (v && typeof v === 'object' && !Array.isArray(v) ? v : mal());
+const cadena = v => (typeof v === 'string' && v.length <= 600 ? v : mal());
+const numero = v => (Number.isFinite(v) ? v : mal());
+const logico = v => (typeof v === 'boolean' ? v : mal());
+const uno = opciones => v => (opciones.includes(v) ? v : mal());
+const quiza = (v, f) => (v === null || v === undefined ? null : f(v));
+const lista = (v, max, f) => (Array.isArray(v) && v.length <= max ? v.map(f) : mal());
+
+function validarBot(crudo) {
+  const b = objeto(crudo);
+  const base = { id: uno(['actual', 'crecimiento'])(b.id), nombre: cadena(b.nombre), error: quiza(b.error, cadena) };
+  if (base.error !== null) return base;
+  const cuenta = objeto(b.cuenta), decision = objeto(b.decision);
+  return {
+    ...base,
+    modo: quiza(b.modo, uno(['simulado', 'paper', 'live'])),
+    parado: logico(b.parado),
+    estado: uno(['trabajando', 'parado', 'falta_alpaca', 'freno'])(b.estado),
+    mercado_abierto: quiza(b.mercado_abierto, logico),
+    ultimo_mes: quiza(b.ultimo_mes, cadena),
+    proxima_revision: quiza(b.proxima_revision, cadena),
+    ultima_revision: quiza(b.ultima_revision, cadena),
+    perdida_maxima_usd: quiza(b.perdida_maxima_usd, numero),
+    cuenta: {
+      conectada: logico(cuenta.conectada),
+      desactualizado: quiza(cuenta.desactualizado, logico),
+      error: quiza(cuenta.error, cadena),
+      datos: quiza(cuenta.datos, d => ({
+        capital: numero(objeto(d).capital),
+        efectivo: numero(d.efectivo),
+        ganancia: quiza(d.ganancia, numero),
+        aviso_sin_compras: quiza(d.aviso_sin_compras, cadena),
+        posiciones: lista(d.posiciones, 40, p => ({ nombre: cadena(objeto(p).nombre), valor: numero(p.valor), ganancia: quiza(p.ganancia, numero) })),
+      })),
+    },
+    evolucion: lista(b.evolucion, 400, p => (Array.isArray(p) && p.length === 2 ? [cadena(p[0]), numero(p[1])] : mal())),
+    decision: { titulo: cadena(decision.titulo), lineas: lista(decision.lineas, 60, cadena) },
+    simbolos: lista(b.simbolos, 30, s => ({
+      simbolo: cadena(objeto(s).simbolo), nombre: cadena(s.nombre), motivo: quiza(s.motivo, cadena),
+      precio: quiza(s.precio, numero), cambio_pct: quiza(s.cambio_pct, numero), media200: quiza(s.media200, numero),
+      distancia_pct: quiza(s.distancia_pct, numero), objetivo_pct: quiza(s.objetivo_pct, numero),
+      desactualizado: quiza(s.desactualizado, logico),
+    })),
+    actividad: lista(b.actividad, 60, a => ({ hora: cadena(objeto(a).hora), texto: cadena(a.texto) })),
+    avisos: lista(b.avisos, 30, cadena),
+    actualizado: quiza(b.actualizado, numero),
+    desactualizado: logico(b.desactualizado),
+  };
+}
+
+export function validarRespuesta(crudo) {
+  const bots = lista(objeto(crudo).bots, 2, validarBot);
+  if (!bots.length || new Set(bots.map(b => b.id)).size !== bots.length) mal();
+  return { bots };
+}
+
+// «Cargando…» llega como error, pero no es una falla.
+const cargando = b => /^Cargando/.test(b.error ?? '');
+
+export function conservar(nuevos, viejos) {
+  return { bots: nuevos.bots.map(b => (cargando(b) && viejos?.bots.find(v => v.id === b.id && v.error === null)) || b) };
+}
+
+// El de crecimiento va primero mientras opere en la cuenta de práctica.
+export const ordenarBots = bots => [...bots].sort((a, b) =>
+  Number(b.id === 'crecimiento' && (b.modo === 'paper' || cargando(b))) - Number(a.id === 'crecimiento' && (a.modo === 'paper' || cargando(a))));
+
+export function resumen(bots) {
+  const con = bots.filter(b => b.cuenta?.datos);
+  if (!con.length) return null;
+  const capital = con.reduce((s, b) => s + b.cuenta.datos.capital, 0);
+  const ganancia = con.some(b => b.cuenta.datos.ganancia === null) ? null : con.reduce((s, b) => s + b.cuenta.datos.ganancia, 0);
+  return {
+    capital, ganancia,
+    pct: ganancia === null || capital - ganancia <= 0 ? null : (ganancia / (capital - ganancia)) * 100,
+    real: con.filter(b => b.modo === 'live').length, total: con.length,
+    sin: bots.filter(b => !b.cuenta?.datos && !cargando(b)).map(b => b.nombre),
+  };
+}
+
+export function hace(momento, ahora = Date.now()) {
+  const min = Math.floor(Math.max(0, ahora - momento) / 60000);
+  if (min < 1) return 'hace un momento';
+  if (min < 60) return `hace ${min} min`;
+  if (min < 1440) return `hace ${Math.floor(min / 60)} h`;
+  const dias = Math.floor(min / 1440);
+  return `hace ${dias} ${dias === 1 ? 'día' : 'días'}`;
+}
+
+// Las frases del bot traen montos; con los montos ocultos se tapan.
+export const tapar = texto => texto.replace(
+  /(?:US)?\$\s?-?\d(?:[\d.,]*\d)?|-?\d(?:[\d.,]*\d)?(?=\s?(?:USD|dólares))/g,
+  m => (m.includes('$') ? '$ ••••' : '••••'));
+
+// ---------- piezas de dibujo ----------
+const TRAZOS = {
+  pc: 'M4 5h16v11H4zM2 20h20M9 16v4M15 16v4',
+  wifi: 'M2.5 9a14 14 0 0 1 19 0M6 12.5a9 9 0 0 1 12 0M9.5 16a4 4 0 0 1 5 0M12 19.5h.01',
+  enlace: 'M10 14a4 4 0 0 0 6 .5l3-3a4 4 0 0 0-5.700-5.700l-1.600 1.600M14 10a4 4 0 0 0-6-.5l-3 3a4 4 0 0 0 5.700 5.700l1.600-1.600',
+  reloj: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5l3 2',
+  alerta: 'M12 4l9 16H3zM12 10v4M12 17h.01',
+  chispa: 'M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.500 2.500M15.500 15.500L18 18M18 6l-2.500 2.500M8.500 15.500L6 18',
+  semilla: 'M12 21v-9M12 12C12 8 9 6 4 6c0 4 3 6 8 6zM12 14c0-3 3-5 8-5 0 3-3 5-8 5z',
+  pausa: 'M9 5v14M15 5v14',
+  seguir: 'M7 5l12 7-12 7z',
+  mas: 'M12 5v14M5 12h14',
+  flecha: 'M9 5l7 7-7 7',
+};
+const NS = 'http://www.w3.org/2000/svg';
+function svg(clase, caja, d) {
+  const s = document.createElementNS(NS, 'svg'), p = document.createElementNS(NS, 'path');
+  for (const [k, v] of Object.entries({ class: clase, viewBox: caja, 'aria-hidden': 'true', focusable: 'false' })) s.setAttribute(k, v);
+  p.setAttribute('d', d);
+  s.append(p);
+  return s;
+}
+const icono = nombre => svg('bot-icono', '0 0 24 24', TRAZOS[nombre]);
+
+function minicurva(valores) {
+  const min = Math.min(...valores), rango = Math.max(...valores) - min;
+  const d = valores.map((v, i) => `${i ? 'L' : 'M'}${(i / (valores.length - 1)) * 100} ${rango ? 28 - ((v - min) / rango) * 26 : 15}`).join('');
+  const s = svg('bot-mini', '0 0 100 30', d); // neutra: es de un bot y el porcentaje, de la suma
+  s.setAttribute('preserveAspectRatio', 'none');
+  return s;
+}
+
+const miles = new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const signo = n => (n > 0 ? '+' : n < 0 ? '−' : '');
+const sentido = n => (n > 0 ? 'sube' : n < 0 ? 'baja' : 'igual');
+const flecha = n => (n > 0 ? '▲' : n < 0 ? '▼' : '•');
+const porciento = n => `${signo(n)}${Math.abs(n).toFixed(1)} %`;
+
+const ESTADOS = {
+  trabajando: ['bien', 'Trabajando'], parado: ['rojo', 'Parado'], freno: ['ambar', 'Freno de seguridad'],
+  falta_alpaca: ['ambar', 'Falta conectar su cuenta'], error: ['rojo', 'Con problemas'],
+};
+const estadoDe = b => (cargando(b) ? ['gris', 'Cargando…'] : ESTADOS[b.error !== null ? 'error' : b.estado]);
+
+export function crearBot({ h, $, abrirHoja, cerrarHoja, toast, formulario, campo, plural, oculto, repintar, mostrar, visible }) {
+  let conexion = null;      // { url, ultimo, momento }
+  let enLinea = null;       // null: todavía no se sabe
+  let fallo = '';
+  let permiso = null;       // 'granted' | 'prompt' | 'denied' | null si el navegador no lo dice
+  let elegido = null;
+  let pedido = null;        // control del pedido en vuelo: nunca hay dos
+  let entrando = false;
+  let pintado = '';
+  let atrasados = false;    // algún bot sigue cargando en la PC
+  let intentos = 0, reloj = 0, intento = 0;
+
+  const dinero = n => (oculto() ? '$ ••••' : `${n < 0 ? '−' : ''}$${miles.format(Math.abs(n))}`);
+  const conSigno = n => (oculto() ? '$ ••••' : `${signo(n)}$${miles.format(Math.abs(n))}`);
+  const dicho = s => (oculto() ? tapar(s) : s);
+
+  // ---------- guardado y red ----------
+  function cargar() {
+    soltar();
+    conexion = null;
+    enLinea = null;
+    try {
+      const c = JSON.parse(localStorage.getItem(CLAVE));
+      const url = validarEnlace(c?.url);
+      if (!url) return;
+      conexion = { url, ultimo: null, momento: 0 };
+      if (Number.isFinite(c.momento)) conexion = { url, ultimo: validarRespuesta(c.ultimo), momento: c.momento };
+    } catch { /* memoria bloqueada o dañada: se sigue sin lo guardado */ }
+  }
+  function guardar() {
+    try { localStorage.setItem(CLAVE, JSON.stringify(conexion)); } catch {
+      toast('No pude guardar en tu celular. La conexión dura hasta que cierres la app.');
+    }
+  }
+  function soltar() {
+    pedido?.abort();
+    pedido = null;
+  }
+  function borrar() {
+    soltar();
+    conexion = null;
+    enLinea = null;
+    elegido = null;
+    try { localStorage.removeItem(CLAVE); } catch { /* sin memoria no hay nada que borrar */ }
+  }
+
+  async function llamar(url, control, cuerpo) {
+    const reloj = setTimeout(() => control.abort(), cuerpo ? ESPERA_POST : ESPERA_GET);
+    try {
+      const res = await fetch(url, {
+        // Chrome rechaza el pedido si el espacio no coincide: 127.0.0.1 es «loopback», no «local»
+        targetAddressSpace: url.startsWith('http://127.') ? 'loopback' : 'local', cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer', signal: control.signal,
+        ...(cuerpo && { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(cuerpo) }),
+      });
+      if (!res.ok) mal();
+      const texto = await res.text();
+      return texto.length > TOPE ? mal() : texto;
+    } finally {
+      clearTimeout(reloj);
+    }
+  }
+
+  async function mirarPermiso() {
+    const nombres = conexion?.url.startsWith('http://127.') ? ['loopback-network'] : ['local-network'];
+    for (const name of [...nombres, 'local-network-access']) {
+      try {
+        permiso = (await navigator.permissions.query({ name })).state;
+        return;
+      } catch { /* este navegador no conoce ese nombre */ }
+    }
+    permiso = null;
+  }
+
+  // Se llama directo desde el toque: así Chrome puede pedir permiso para la red local.
+  function pedir() {
+    if (!conexion || pedido) return;
+    const control = pedido = new AbortController();
+    const respuesta = llamar(conexion.url + 'bots', control);
+    respuesta.then(texto => {
+      if (pedido !== control) return;
+      try {
+        const nuevos = validarRespuesta(JSON.parse(texto));
+        atrasados = nuevos.bots.some(cargando);
+        conexion = { url: conexion.url, ultimo: conservar(nuevos, conexion.ultimo), momento: Date.now() };
+        enLinea = true;
+        guardar();
+        clearTimeout(reloj);
+        if (!atrasados) intentos = 0;
+        else if (intentos++ < INTENTOS) reloj = setTimeout(() => { if (visible() && !document.hidden && !$('#hoja').open) pedir(); }, PRONTO);
+      } catch {
+        enLinea = false;
+        fallo = 'No entiendo la respuesta del bot.';
+      }
+    }, e => {
+      if (pedido !== control) return;
+      enLinea = false;
+      fallo = e?.message === 'respuesta rara' ? 'No entiendo la respuesta del bot.' : 'No encuentro tu PC. ¿Está encendida y en el mismo wifi?';
+    }).then(async () => {
+      if (pedido !== control) return;
+      pedido = null;
+      intento = Date.now();
+      await mirarPermiso();
+      refrescar();
+    });
+  }
+
+  // Repinta solo si algo visible cambió, sin mover la página ni perder el foco.
+  function huella() {
+    return JSON.stringify([enLinea, permiso, fallo, atrasados, oculto(), conexion && hace(conexion.momento), conexion?.ultimo],
+      (k, v) => (k === 'actualizado' ? undefined : v));
+  }
+  function refrescar() {
+    if (!visible() || $('#hoja').open || huella() === pintado) return;
+    const foco = document.activeElement?.closest?.('[data-bot]')?.dataset.bot;
+    const y = window.scrollY;
+    repintar();
+    pintado = huella();
+    if (foco) $(`[data-bot="${foco}"]`)?.focus({ preventScroll: true });
+    window.scrollTo(window.scrollX, y);
+  }
+
+  async function entrar() {
+    entrando = true;
+    await mirarPermiso();
+    if (permiso === 'prompt' || permiso === 'denied') refrescar();
+    else pedir();
+  }
+  // El mosaico de Inicio pide una sola vez al entrar; sus repintados seguidos no repiten.
+  async function alDia() {
+    if (!conexion || pedido || Date.now() - intento < CADA) return;
+    intento = Date.now();
+    await mirarPermiso();
+    if (permiso === 'granted' || permiso === null) pedir();
+  }
+  setInterval(() => {
+    if (visible() !== 'bot' || document.hidden || $('#hoja').open) return;
+    // sin nombre de permiso, solo se sigue sondeando si ya se logró conectar
+    if (permiso === 'granted' || (permiso === null && enLinea)) pedir();
+    else refrescar();
+  }, CADA);
+
+  // ---------- conectar ----------
+  const botones = (...hijos) => h('div', { class: 'botones' }, hijos);
+  const cancelar = () => h('button', { type: 'button', onclick: cerrarHoja }, 'Cancelar');
+
+  function conectar(enlace) {
+    let crudo = enlace;
+    try { if (/^http%3A/i.test(crudo)) crudo = decodeURIComponent(crudo); } catch { /* se valida tal cual */ }
+    const url = validarEnlace(crudo);
+    if (!url) {
+      abrirHoja('Ese enlace no sirve', h('p', {}, 'Copia el enlace completo desde el panel del bot en tu PC. Empieza con http:// y termina en /.'),
+        botones(h('button', { type: 'button', class: 'principal', onclick: cerrarHoja }, 'Entendido')));
+      return;
+    }
+    abrirHoja('¿Conectar con el bot de tu PC?',
+      h('p', {}, conexion && conexion.url !== url ? 'Reemplazará la conexión que tienes ahora.'
+        : 'Vas a ver y manejar el bot desde este celular.'),
+      h('p', { class: 'suave' }, 'Acepta solo si tú abriste este enlace. Si Chrome pide permiso para la red local, toca «Permitir».'),
+      botones(cancelar(), h('button', {
+        type: 'button', class: 'principal',
+        onclick: () => {
+          soltar();
+          if (conexion?.url !== url) conexion = { url, ultimo: null, momento: 0 };
+          enLinea = null;
+          guardar();
+          pedir();
+          cerrarHoja();
+          mostrar('bot');
+        },
+      }, 'Conectar')));
+  }
+
+  const formEnlace = () => formulario(
+    campo('enlace', 'Enlace del panel', { type: 'url', inputmode: 'url', maxlength: 220, placeholder: 'http://…', autocapitalize: 'off', spellcheck: 'false', 'data-bot': 'enlace' }),
+    'Conectar', ({ enlace }) => (validarEnlace(enlace) ? void conectar(enlace) : 'Ese enlace no sirve. Cópialo completo desde el panel del bot.'));
+
+  function sinConectar() {
+    const paso = (dibujo, titulo, detalle) => h('li', {}, h('span', { class: 'bot-circulo' }, icono(dibujo)),
+      h('span', {}, h('strong', {}, titulo), h('span', { class: 'suave' }, detalle)));
+    return [
+      h('header', { class: 'bot-portada bien' },
+        h('span', { class: 'bot-circulo grande-circulo' }, icono('enlace')),
+        h('h1', {}, 'Conecta tu bot'),
+        h('p', { class: 'suave' }, 'Míralo y manéjalo desde aquí.')),
+      h('ol', { class: 'bot-pasos' },
+        paso('pc', 'Tu PC encendida', 'El bot vive en ella.'),
+        paso('wifi', 'Mismo wifi', 'El celular y la PC en la red de tu casa.'),
+        paso('enlace', 'Abre el panel del bot', 'Toca «Conectar con Mis Finanzas».')),
+      h('details', { class: 'bot-pegar' }, h('summary', { 'data-bot': 'pegar' }, 'Pegar el enlace'), formEnlace()),
+    ];
+  }
+
+  // ---------- manejo ----------
+  function idNuevo() {
+    return Array.from(crypto.getRandomValues(new Uint8Array(20)), n => (n % 36).toString(36)).join('');
+  }
+
+  function hojaAccion(b, accion) {
+    let id = idNuevo();
+    let enviando = false;
+    const deposita = accion === 'depositar';
+    const rotulo = { depositar: 'Depositar', parar: 'Parar el bot', reanudar: 'Reanudar el bot' }[accion];
+    const aviso = h('p', { class: 'bot-envio', role: 'status' });
+    const boton = h('button', { class: accion === 'parar' ? 'principal bot-parar' : 'principal' }, rotulo);
+    let montos = null, entrada = null, sugeridos = [];
+    if (deposita) {
+      montos = campo('monto', 'Cuántos dólares (máximo 10,000)', { inputmode: 'decimal', placeholder: '100', class: 'dinero', maxlength: 9 });
+      entrada = montos[1];
+      sugeridos = [50, 100, 200].map(n => h('button', {
+        type: 'button', 'aria-pressed': 'false',
+        onclick: () => { entrada.value = String(n); marcar(); },
+      }, `$${n}`));
+      entrada.addEventListener('input', () => marcar());
+    }
+    const marcar = () => sugeridos.forEach(s => s.setAttribute('aria-pressed', String(s.textContent === `$${entrada.value}`)));
+    const bloquear = si => { for (const el of [entrada, ...sugeridos]) if (el) el.disabled = si; };
+
+    const enviar = ev => {
+      ev.preventDefault();
+      if (enviando) return;
+      const cuerpo = { id, bot: b.id, accion };
+      if (deposita) {
+        const centimos = parsearMonto(entrada.value);
+        if (centimos === null || centimos < 100 || centimos > 1_000_000) {
+          aviso.textContent = 'Escribe un monto entre 1 y 10,000.';
+          return;
+        }
+        cuerpo.monto = (centimos / 100).toFixed(2);
+      }
+      if (!conexion) return;
+      soltar(); // un pedido anterior traería datos viejos
+      enviando = boton.disabled = true;
+      bloquear(true); // el reintento debe repetir exactamente lo mismo
+      aviso.textContent = 'Enviando…';
+      llamar(conexion.url + 'accion', new AbortController(), cuerpo).then(texto => {
+        const r = objeto(JSON.parse(texto));
+        const ok = logico(r.ok), mensaje = dicho(cadena(r.mensaje));
+        enviando = boton.disabled = false;
+        if (ok) {
+          if (boton.isConnected && $('#hoja').open) cerrarHoja();
+          toast(mensaje);
+        } else {
+          aviso.textContent = mensaje;
+          id = idNuevo(); // respuesta definitiva: un nuevo intento es otra orden
+          boton.textContent = rotulo;
+          bloquear(false);
+        }
+        soltar();
+        pedir();
+      }).catch(() => {
+        enviando = boton.disabled = false;
+        aviso.textContent = 'Se cortó la conexión: no sé si llegó. «Reintentar» no lo repite dos veces.';
+        boton.textContent = 'Reintentar';
+      });
+    };
+
+    const explica = {
+      parar: [`${b.nombre} no comprará ni venderá nada hasta que lo reanudes.`, `Lo que tiene se queda. Su freno de seguridad tampoco actuará.${b.modo === 'live' ? ' Para reanudarlo tendrás que ir a tu PC.' : ''}`],
+      reanudar: [`${b.nombre} volverá a revisar y operar en su próximo turno.`, 'Si lo detuvo el freno de seguridad, esto lo libera.'],
+      depositar: [`Se suma dinero a ${b.nombre}. Lo invertirá en sus próximas revisiones.`,
+        b.modo === 'paper' ? 'Es dinero ficticio: sale de la reserva de su cuenta de práctica.' : 'Es dinero ficticio: no sale de tu bolsillo.'],
+    }[accion];
+    abrirHoja(`${rotulo.replace(' el bot', '')} · ${b.nombre}`,
+      h('form', { novalidate: true, onsubmit: enviar },
+        h('p', {}, explica[0]), h('p', { class: 'suave' }, explica[1]),
+        deposita && [h('div', { class: 'bot-sugeridos', role: 'group', 'aria-label': 'Montos sugeridos' }, sugeridos), montos],
+        aviso, botones(cancelar(), boton)));
+  }
+
+  function hojaConexion() {
+    const olvidar = () => abrirHoja('¿Olvidar la conexión?',
+      h('p', {}, 'Este celular dejará de ver el bot. El bot sigue funcionando en tu PC.'),
+      botones(cancelar(), h('button', { type: 'button', class: 'peligro', onclick: () => { borrar(); cerrarHoja(); repintar(); } }, 'Olvidar')));
+    abrirHoja('Conexión',
+      h('p', { class: 'suave' }, conexion?.momento ? `Última respuesta de tu PC ${hace(conexion.momento)}.` : 'Tu PC todavía no ha respondido.'),
+      formEnlace(),
+      botones(h('button', { type: 'button', class: 'peligro', onclick: olvidar }, 'Olvidar conexión')));
+  }
+
+  const hojaTexto = (titulo, ...parrafos) => abrirHoja(titulo, parrafos);
+
+  // ---------- pantalla ----------
+  function cifra(n, clase) {
+    const texto = dinero(n), corte = oculto() ? -1 : texto.lastIndexOf('.');
+    return h('p', { class: clase }, corte < 0 ? texto : [texto.slice(0, corte), h('small', {}, texto.slice(corte))]);
+  }
+  const variacion = (ganancia, pct) => ganancia === null ? h('p', { class: 'suave' }, 'Ganancia: aún sin registro')
+    : h('p', { class: `bot-variacion ${sentido(ganancia)}` },
+      h('span', { 'aria-hidden': 'true' }, flecha(ganancia)), ` ${conSigno(ganancia)}`, pct !== null && ` (${porciento(pct)})`);
+
+  const modulo = (titulo, ...hijos) => h('section', { class: 'bot-modulo' }, h('h2', {}, titulo), hijos);
+  const filaBoton = (foco, alTocar, ...hijos) => h('button', { type: 'button', class: 'bot-fila', 'data-bot': foco, onclick: alTocar }, hijos);
+
+  // Por qué no se puede pedir o no llega respuesta, con el botón para volver a intentar.
+  function estadoRed() {
+    if (permiso === 'denied') {
+      return h('div', { class: 'bot-red' },
+        h('p', {}, h('strong', {}, 'Chrome bloqueó la red local.')),
+        h('p', { class: 'suave' }, 'Toca el candado junto a la dirección (o Ajustes del sitio) y permite «Red local».'));
+    }
+    const boton = rotulo => h('button', { type: 'button', class: 'principal', 'data-bot': 'pedir', onclick: () => { pedir(); toast('Buscando tu PC…'); } }, rotulo);
+    if (enLinea === false) return h('div', { class: 'bot-red' }, h('p', {}, fallo), boton('Reintentar'));
+    if (permiso === 'prompt') return h('div', { class: 'bot-red' }, h('p', { class: 'suave' }, 'Chrome te pedirá permiso para la red local.'), boton('Actualizar'));
+    return null;
+  }
+
+  function manejo(b, sinRed) {
+    const parado = b.estado === 'parado';
+    const boton = (accion, dibujo, rotulo, clase, apagado) => h('button', {
+      type: 'button', class: clase, disabled: sinRed || apagado, 'data-bot': accion, onclick: () => hojaAccion(b, accion),
+    }, icono(dibujo), rotulo);
+    const real = b.modo === 'live';
+    const motivo = sinRed ? 'Para manejarlo, conéctate con tu PC.'
+      : real ? 'Con dinero real, desde aquí solo se puede parar.' : '';
+    return h('div', { class: 'bot-manejo' },
+      botones(boton('depositar', 'mas', 'Depositar', 'principal', real),
+        parado ? boton('reanudar', 'seguir', 'Reanudar', '', real) : boton('parar', 'pausa', 'Parar')),
+      motivo && h('p', { class: 'suave' }, motivo));
+  }
+
+  function posiciones(d) {
+    const total = d.capital > 0 ? d.capital : 1;
+    const fila = (nombre, valor, ganancia, clase) => {
+      const barra = h('span', {});
+      barra.style.width = `${Math.max(0, Math.min(100, (valor / total) * 100))}%`;
+      return h('li', { class: clase },
+        h('div', { class: 'bot-linea' }, h('span', {}, nombre), h('strong', {}, dinero(valor))),
+        h('div', { class: 'bot-barra', 'aria-hidden': 'true' }, barra),
+        h('div', { class: 'bot-linea suave' }, h('span', {}, `${Math.round((valor / total) * 100)} % del total`),
+          ganancia !== null && h('span', { class: sentido(ganancia) }, `${flecha(ganancia)} ${conSigno(ganancia)}`)));
+    };
+    return modulo('En qué está', h('ul', { class: 'bot-lista' },
+      d.posiciones.map(p => fila(dicho(p.nombre), p.valor, p.ganancia)),
+      fila('Efectivo sin invertir', d.efectivo, null, 'efectivo')));
+  }
+
+  function hojaPrecio(s) {
+    const d = s.distancia_pct;
+    hojaTexto(s.nombre,
+      s.precio !== null && h('p', { class: 'bot-cifra-media' }, dinero(s.precio)),
+      d !== null && h('p', {}, `Está ${Math.abs(d).toFixed(1)} % ${d >= 0 ? 'por encima' : 'por debajo'} de su media.`),
+      h('p', { class: 'suave' }, `La media es el precio promedio de los últimos 200 días de mercado${s.media200 !== null ? ` (${dinero(s.media200)})` : ''}. Por encima, el bot entiende que va en subida; por debajo, en bajada.`),
+      s.motivo && h('p', {}, dicho(s.motivo)),
+      s.objetivo_pct !== null && h('p', { class: 'suave' }, `Parte que le toca ahora: ${s.objetivo_pct} %.`),
+      s.desactualizado && h('p', { class: 'suave' }, 'Este precio está atrasado.'));
+  }
+
+  function precios(b) {
+    return modulo('Precios que vigila', h('ul', { class: 'bot-lista' }, b.simbolos.map(s => h('li', {},
+      filaBoton(`precio-${s.simbolo}`, () => hojaPrecio(s),
+        h('span', {}, s.nombre, h('span', { class: 'suave' }, s.distancia_pct === null ? 'Sin datos todavía'
+          : s.distancia_pct >= 0 ? 'Sobre su media' : 'Bajo su media')),
+        s.cambio_pct === null ? h('span', { class: 'suave' }, '—')
+          : h('span', { class: `bot-cambio ${sentido(s.cambio_pct)}` }, `${flecha(s.cambio_pct)} ${porciento(s.cambio_pct)}`))))));
+  }
+
+  function actividad(b) {
+    const fila = a => h('li', {}, h('span', { class: 'suave' }, a.hora), h('span', {}, dicho(a.texto)));
+    return modulo('Actividad reciente',
+      h('ul', { class: 'bot-tiempo' }, b.actividad.slice(0, 3).map(fila)),
+      b.actividad.length > 3 && h('button', {
+        type: 'button', class: 'enlace', 'data-bot': 'actividad',
+        onclick: () => hojaTexto('Actividad', h('ul', { class: 'bot-tiempo' }, b.actividad.map(fila))),
+      }, 'Ver todo'));
+  }
+
+  function detalle(b, sinRed) {
+    if (cargando(b)) {
+      return h('div', { class: 'bot-esqueleto', role: 'status' }, h('p', { class: 'suave' }, `Cargando ${b.nombre}…`), h('span', {}), h('span', {}), h('span', {}));
+    }
+    if (b.error !== null) {
+      return h('div', { class: 'bot-vacio' }, h('span', { class: 'bot-circulo ambar' }, icono('alerta')),
+        h('h2', {}, `${b.nombre} no responde bien`), h('p', { class: 'suave' }, dicho(b.error)));
+    }
+    const d = b.cuenta.datos;
+    const [tono, rotulo] = estadoDe(b);
+    const chip = (texto, clase) => h('li', { class: `bot-chip ${clase ?? ''}` }, texto);
+    const inicio = b.evolucion[0]?.[1], fin = b.evolucion.at(-1)?.[1];
+    const sinCompras = d && !d.posiciones.length;
+    const avisos = [...b.avisos, b.cuenta.error].filter(Boolean);
+    return [
+      h('ul', { class: 'bot-chips', 'aria-label': 'Estado' },
+        chip(rotulo, `punto ${tono}`),
+        b.modo && chip(b.modo === 'live' ? 'DINERO REAL' : 'Dinero ficticio', b.modo === 'live' ? 'real' : ''),
+        b.mercado_abierto !== null && chip(b.mercado_abierto ? 'Mercado abierto' : 'Mercado cerrado')),
+      b.proxima_revision && h('p', { class: 'bot-proxima suave' }, icono('reloj'),
+        h('span', {}, dicho(b.proxima_revision.replace(' (lunes a viernes)', '')))),
+      manejo(b, sinRed),
+      avisos.length > 0 && h('ul', { class: 'bot-avisos' }, avisos.map((a, i) => h('li', {},
+        filaBoton(`aviso-${i}`, () => hojaTexto('Aviso', h('p', {}, dicho(a))), icono('alerta'), h('span', { class: 'bot-dos' }, dicho(a)))))),
+      !d ? h('div', { class: 'bot-vacio' }, h('span', { class: 'bot-circulo' }, icono('reloj')),
+        h('h2', {}, 'Todavía sin datos de la cuenta'), h('p', { class: 'suave' }, 'Aparecerán cuando el bot pueda leerla.'))
+        : sinCompras && b.evolucion.length < 2 ? h('div', { class: 'bot-vacio' }, h('span', { class: 'bot-circulo' }, icono('semilla')),
+          h('h2', {}, 'Todavía no ha comprado'), cifra(d.capital, 'bot-cifra-media'),
+          h('p', { class: 'suave' }, dicho((d.aviso_sin_compras ?? 'Comprará en su próxima revisión.').replace(/^Aún no ha comprado\. /, '').replace(' (lunes a viernes)', ''))))
+          : [modulo(b.nombre, cifra(d.capital, 'bot-cifra-media'), variacion(d.ganancia, d.ganancia === null || d.capital <= d.ganancia ? null : (d.ganancia / (d.capital - d.ganancia)) * 100),
+            curva({
+              puntos: b.evolucion.map(([etiqueta, valor]) => ({ etiqueta, valor, texto: dinero(valor) })),
+              titulo: `Evolución de ${b.nombre}`, color: fin < inicio ? 'var(--rojo)' : 'var(--bien)',
+            })), posiciones(d)],
+      h('button', {
+        type: 'button', class: 'bot-decision', 'data-bot': 'decision',
+        onclick: () => hojaTexto('Qué decidió', h('p', {}, h('strong', {}, dicho(b.decision.titulo))),
+          b.decision.lineas.length ? h('ul', { class: 'bot-lineas' }, b.decision.lineas.map(l => h('li', {}, dicho(l))))
+            : h('p', { class: 'suave' }, 'Aún no hay detalle.'),
+          b.perdida_maxima_usd !== null && h('p', { class: 'suave' }, `Freno de seguridad: se activa si pierde ${dinero(b.perdida_maxima_usd)} desde su mejor momento.`)),
+      }, h('span', { class: 'bot-circulo' }, icono('chispa')),
+      h('span', {}, h('strong', {}, 'Qué decidió'), h('span', { class: 'suave bot-dos' }, dicho(b.decision.titulo))), icono('flecha')),
+      b.simbolos.length > 0 && precios(b),
+      b.actividad.length > 0 && actividad(b),
+    ];
+  }
+
+  function conectado() {
+    const datos = conexion.ultimo;
+    const sinRed = enLinea !== true;
+    const enlaceConexion = h('button', { type: 'button', class: 'enlace bot-conexion', 'data-bot': 'conexion', onclick: hojaConexion }, 'Conexión');
+    if (!datos) {
+      return [h('header', { class: 'bot-portada gris' },
+        h('span', { class: 'bot-circulo grande-circulo' }, icono('wifi')),
+        h('h1', {}, enLinea === false || permiso === 'denied' || permiso === 'prompt' ? 'Sin datos todavía' : 'Buscando tu PC…'),
+        estadoRed()), enlaceConexion];
+    }
+    const bots = ordenarBots(datos.bots);
+    const actual = bots.find(b => b.id === elegido) ?? bots[0];
+    const r = resumen(bots);
+    const tono = enLinea === false || permiso === 'denied' ? 'gris' : estadoDe(actual)[0];
+    const cuando = sinRed ? `Datos de ${hace(conexion.momento)}`
+      : `Actualizado ${hace(conexion.momento)}${atrasados ? ' · actualizando…' : datos.bots.some(b => b.desactualizado) ? ' · precios atrasados' : ''}`;
+    return [
+      h('header', { class: `bot-portada ${tono}` },
+        h('p', { class: 'etiqueta' }, r && r.total > 1 ? 'Capital de tus bots' : 'Capital de tu bot'),
+        r ? [cifra(r.capital, 'bot-cifra'), variacion(r.ganancia, r.pct)] : h('p', { class: 'bot-cifra' }, '—'),
+        r?.real > 0 && h('p', { class: 'bot-chip real' }, r.real === r.total ? 'DINERO REAL' : 'INCLUYE DINERO REAL Y FICTICIO'),
+        r?.sin.length > 0 && h('p', { class: 'suave' }, `Sin contar: ${r.sin.join(', ')}.`),
+        h('p', { class: 'bot-cuando suave' }, cuando),
+        estadoRed()),
+      bots.length > 1 && h('div', { class: 'bot-selector', role: 'group', 'aria-label': plural(bots.length, 'bot', 'bots') }, bots.map(b => h('button', {
+        type: 'button', 'aria-pressed': String(b === actual), 'data-bot': `elegir-${b.id}`,
+        onclick: () => { elegido = b.id; repintar(); pintado = huella(); $(`[data-bot="elegir-${b.id}"]`)?.focus({ preventScroll: true }); },
+      }, h('span', { class: `bot-punto ${enLinea === false ? 'gris' : estadoDe(b)[0]}`, 'aria-hidden': 'true' }), b.nombre))),
+      h('div', { class: sinRed && enLinea === false ? 'bot-detalle viejo' : 'bot-detalle' }, detalle(actual, sinRed)),
+      enlaceConexion,
+    ];
+  }
+
+  function vista() {
+    const clase = entrando ? 'bot entra' : 'bot';
+    entrando = false;
+    pintado = huella();
+    return [h('div', { class: clase }, conexion ? conectado() : sinConectar())];
+  }
+
+  function mosaico() {
+    const bots = conexion?.ultimo && ordenarBots(conexion.ultimo.bots);
+    const r = bots && resumen(bots);
+    pintado = huella();
+    alDia();
+    const [tono, rotulo] = !conexion ? ['gris', 'Sin conectar'] : enLinea === false ? ['gris', 'Sin conexión']
+      : !bots ? ['gris', 'Sin datos'] : bots.map(estadoDe).find(e => e[0] !== 'bien') ?? ESTADOS.trabajando;
+    const curvaDe = bots?.find(b => b.evolucion?.length > 1);
+    return h('button', { type: 'button', class: 'bot-mosaico', 'data-bot': 'mosaico', onclick: () => mostrar('bot') },
+      h('span', { class: 'bot-mosaico-nombre' }, h('span', { class: `bot-punto ${tono}`, 'aria-hidden': 'true' }), 'Tu bot'),
+      !conexion ? [h('strong', {}, 'Conecta tu bot'), h('span', { class: 'suave' }, 'Míralo desde aquí')]
+        : [h('strong', {}, r ? dinero(r.capital) : '—'),
+          r?.ganancia != null && h('span', { class: `bot-variacion ${sentido(r.ganancia)}` },
+            `${flecha(r.ganancia)} ${r.pct === null ? conSigno(r.ganancia) : porciento(r.pct)}`),
+          curvaDe && minicurva(curvaDe.evolucion.map(p => p[1])),
+          h('span', { class: 'suave' }, enLinea === false ? `Datos de ${hace(conexion.momento)}` : rotulo)]);
+  }
+
+  return { vista, mosaico, cargar, borrar, entrar, conectar };
+}

@@ -1,0 +1,39 @@
+.grafica-vacia { color: var(--suave); font-size: .9rem; text-align: center; padding: 26px 12px; border: 1px dashed var(--borde); border-radius: 18px; }
+.grafica-lectura { min-height: 1.45em; margin-bottom: 8px; font-size: .9rem; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--tinta); }
+.grafica-ejes { display: flex; justify-content: space-between; gap: 8px; margin-top: 6px; font-size: .75rem; color: var(--suave); }
+
+/* pan-y: arrastrar en vertical desplaza la página; en horizontal lee el gráfico */
+.curva-zona, .barras-zona { position: relative; touch-action: pan-y; cursor: crosshair; user-select: none; -webkit-tap-highlight-color: transparent; border-radius: 6px; }
+.curva-zona { margin: 0 5px; }
+.curva-zona svg { display: block; width: 100%; height: 100%; overflow: visible; }
+.curva stop { stop-color: var(--color); }
+.curva-zona path, .curva-zona line { vector-effect: non-scaling-stroke; }
+.curva-linea { fill: none; stroke: var(--color); stroke-width: 2px; stroke-linejoin: round; stroke-linecap: round; }
+.curva-punto { stroke: var(--color); stroke-width: 9px; stroke-linecap: round; }
+.curva-guia { stroke: var(--suave); stroke-width: 1px; opacity: 0; }
+.curva-zona.tocada .curva-guia { opacity: .7; }
+
+.anillo { position: relative; flex: none; width: var(--tam); max-width: 100%; aspect-ratio: 1; }
+.anillo svg { display: block; width: 100%; height: 100%; }
+.anillo-fondo { stroke: var(--chip); stroke-linecap: round; }
+.anillo-parte { stroke: var(--color); stroke-linecap: round; }
+.anillo-marca { stroke: var(--tinta); stroke-width: 2px; stroke-linecap: round; }
+.anillo-centro { position: absolute; inset: 14%; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; line-height: 1.15; }
+
+.barras-zona { display: flex; gap: clamp(2px, 1.5%, 8px); border-bottom: 1px solid var(--linea); }
+.barra { position: relative; flex: 1 1 0; min-width: 0; }
+.barra-relleno { position: absolute; left: 0; right: 0; margin: 0 auto; max-width: 28px; min-height: 2px; border-radius: 4px 4px 0 0; background: var(--azul); opacity: .45; }
+.barra-relleno.negativa { border-radius: 0 0 4px 4px; }
+.barra.actual .barra-relleno, .barra.elegida .barra-relleno { opacity: 1; }
+.barra.elegida { background: rgb(255 255 255 / .05); border-radius: 4px; }
+.barras-limite { position: absolute; left: 0; right: 0; border-top: 1px dashed var(--suave); pointer-events: none; }
+.barras-cabeza { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 12px; margin-bottom: 8px; }
+.barras-cabeza .grafica-lectura { margin-bottom: 0; }
+.barras-nota { font-size: .8rem; color: var(--suave); font-variant-numeric: tabular-nums; }
+.barras-nota::before { content: ''; display: inline-block; width: 16px; margin-right: 6px; vertical-align: middle; border-top: 1px dashed var(--suave); }
+.barras-ejes { display: flex; gap: clamp(2px, 1.5%, 8px); margin-top: 6px; font-size: .72rem; color: var(--suave); }
+.barras-ejes > div { flex: 1 1 0; min-width: 0; height: 1.45em; position: relative; text-align: center; white-space: nowrap; overflow: hidden; }
+.barras-ejes.salteadas > div { overflow: visible; }
+.barras-ejes.salteadas > div > div { position: absolute; left: 50%; transform: translateX(-50%); }
+.barras-ejes.salteadas > div:first-child > div { left: 0; transform: none; }
+.barras-ejes.salteadas > div:last-child > div { left: auto; right: 0; transform: none; }

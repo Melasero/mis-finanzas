@@ -1,7 +1,7 @@
 // Mapa muscular dibujado a mano. Solo se define la mitad derecha del dibujo; la izquierda es su espejo.
 // Los colores van por atributo (la CSP no permite style). Lienzo: eje del cuerpo en x = 0, 420 de alto.
 const SVG = 'http://www.w3.org/2000/svg';
-const BASE = '#272b31', GRIS = '#41464f', LINEA = '#a9b0ba';
+const RELLENO = '#0b0b0c', LINEA = '#f2f2f2';
 
 // Silueta: cabeza, cuerpo, mano y pie.
 const SILUETA = [
@@ -109,23 +109,24 @@ export function mapa(colores, lado, { etiqueta, alTocar } = {}) {
   const mitades = [{}, { transform: 'scale(-1 1)' }];
   const silueta = [...SILUETA, MANO, PIE[lado]];
   // Primero el borde y luego el relleno encima: así no queda una raya en el eje del cuerpo.
-  for (const estilo of [{ fill: 'none', stroke: LINEA, 'stroke-width': 2 }, { fill: BASE }]) {
+  // Las clases permiten que gym.css atenúe las líneas en las figuras pequeñas.
+  for (const estilo of [{ class: 'borde', fill: 'none', stroke: LINEA, 'stroke-width': 4 }, { fill: RELLENO }]) {
     for (const mitad of mitades) {
       const g = nodo('g', { ...mitad, ...estilo }, svg);
       for (const d of silueta) nodo('path', { d }, g);
     }
   }
   for (const mitad of mitades) {
-    const g = nodo('g', { ...mitad, stroke: LINEA, 'stroke-width': .7 }, svg);
-    nodo('path', { d: NEUTRO[lado], fill: '#30343b' }, g);
+    const g = nodo('g', { ...mitad, class: 'musculos', stroke: LINEA, 'stroke-width': 1.1 }, svg);
+    nodo('path', { d: NEUTRO[lado], fill: RELLENO }, g);
     for (const [musculo, d] of Object.entries(MUSCULOS[lado])) {
-      const p = nodo('path', { d, fill: colores[musculo] ?? GRIS, 'data-musculo': musculo }, g);
+      const p = nodo('path', { d, fill: colores[musculo] ?? RELLENO, 'data-musculo': musculo }, g);
       if (alTocar) {
         p.setAttribute('cursor', 'pointer');
         p.addEventListener('click', () => alTocar(musculo));
       }
     }
-    nodo('path', { d: TRAZOS[lado], fill: 'none', 'stroke-opacity': .5, 'pointer-events': 'none' }, g);
+    nodo('path', { d: TRAZOS[lado], class: 'trazos', fill: 'none', 'stroke-opacity': .7, 'pointer-events': 'none' }, g);
   }
   return svg;
 }

@@ -3,42 +3,50 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
-  <meta name="color-scheme" content="light dark">
-  <meta name="theme-color" content="#f6f1e6" media="(prefers-color-scheme: light)">
-  <meta name="theme-color" content="#131916" media="(prefers-color-scheme: dark)">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; connect-src 'self' http:">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#121212">
   <title>Mis Finanzas</title>
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icon-192.png">
   <link rel="stylesheet" href="estilos.css">
   <link rel="stylesheet" href="gym.css">
+  <link rel="stylesheet" href="graficas.css">
+  <link rel="stylesheet" href="bot.css">
   <script type="module" src="app.js"></script>
 </head>
 <body>
+  <nav id="areas" aria-label="Áreas" hidden>
+    <div>
+      <button type="button" data-area="finanzas" data-icono="billetera">Finanzas</button>
+      <button type="button" data-area="bot" data-icono="bot">Bot</button>
+      <button type="button" data-area="gym" data-icono="mancuerna">Gimnasio</button>
+    </div>
+    <button type="button" id="ojo" aria-label="Ocultar montos" aria-pressed="false"></button>
+  </nav>
   <div id="avisos" role="alert"></div>
   <main id="vista"><noscript>Activa JavaScript para usar la app.</noscript></main>
 
   <nav id="barra" aria-label="Secciones" hidden>
-    <button type="button" data-vista="inicio"><span aria-hidden="true">🏠</span>Inicio</button>
-    <button type="button" data-vista="deudas"><span aria-hidden="true">💳</span>Deudas</button>
-    <button type="button" id="mas" aria-label="Anotar gasto">+</button>
-    <button type="button" data-vista="ahorro"><span aria-hidden="true">🐷</span>Ahorro</button>
-    <button type="button" data-vista="ajustes"><span aria-hidden="true">⚙️</span>Ajustes</button>
+    <button type="button" data-vista="inicio" data-icono="inicio">Inicio</button>
+    <button type="button" data-vista="deudas" data-icono="tarjeta">Deudas</button>
+    <button type="button" id="mas" aria-label="Anotar gasto" data-icono="mas"></button>
+    <button type="button" data-vista="ahorro" data-icono="hucha">Ahorro</button>
+    <button type="button" data-vista="ajustes" data-icono="ajustes">Ajustes</button>
   </nav>
 
   <button type="button" id="banda-gym" hidden></button>
   <nav id="barra-gym" aria-label="Gimnasio" hidden>
-    <button type="button" data-gym="finanzas"><svg class="icono" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8a2 2 0 0 1 2-2h12v3M4 8v9a2 2 0 0 0 2 2h14V9H6a2 2 0 0 1-2-1zM16 14h.01"/></svg>Finanzas</button>
-    <button type="button" data-gym="rangos"><svg class="icono" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 20v-6M12 20V4M19 20v-10"/></svg>Rangos</button>
-    <button type="button" data-gym="entrenar"><svg class="icono" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10v4M6 7v10M18 7v10M21 10v4M6 12h12"/></svg>Entrenar</button>
-    <button type="button" data-gym="biblioteca"><svg class="icono" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 4h4v16H5zM9 4h4v16H9zM14 5l4-1 3 15-4 1z"/></svg>Biblioteca</button>
-    <button type="button" data-gym="perfil"><svg class="icono" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21c0-4 4-6 8-6s8 2 8 6"/></svg>Perfil</button>
+    <button type="button" data-gym="rangos"><svg class="icono" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2.500l8 4.600v9.800l-8 4.600-8-4.600V7.100zM12 8l1.200 2.500 2.700.4-2 1.900.5 2.700-2.400-1.300-2.400 1.300.5-2.700-2-1.900 2.700-.4z"/></svg>Rangos</button>
+    <button type="button" data-gym="entrenar"><svg class="icono" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8.500 8.500l7 7M4 9l5-5M7 12l5-5M12 17l5-5M15 20l5-5M2.500 5.500l3-3M18.500 21.500l3-3"/></svg>Entrenar</button>
+    <button type="button" data-gym="biblioteca"><svg class="icono" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 4v16M10 4v16M14.500 4.500l5 15.500"/></svg>Biblioteca</button>
+    <button type="button" data-gym="perfil"><svg class="icono" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 13a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM6.500 18.500c1-2.400 3.100-3.500 5.500-3.500s4.500 1.100 5.500 3.500"/></svg>Perfil</button>
   </nav>
 
   <dialog id="hoja" aria-labelledby="hoja-titulo">
     <header>
       <h2 id="hoja-titulo"></h2>
-      <button type="button" id="cerrar" aria-label="Cerrar">✕</button>
+      <button type="button" id="cerrar" aria-label="Cerrar" data-icono="cerrar"></button>
     </header>
     <div id="hoja-cuerpo"></div>
   </dialog>

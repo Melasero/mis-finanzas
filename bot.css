@@ -1,0 +1,111 @@
+.bot-icono { width: 22px; height: 22px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.bot-circulo { display: grid; place-items: center; flex: none; width: 44px; height: 44px; border-radius: 50%; background: rgb(74 133 229 / .16); color: #9cc0f7; }
+.bot-circulo.ambar { background: rgb(249 126 43 / .16); color: var(--mostaza); }
+.bot-circulo.grande-circulo { width: 68px; height: 68px; margin: 0 auto 6px; }
+.grande-circulo .bot-icono { width: 32px; height: 32px; }
+.bot ul, .bot ol, .bot-tiempo, .bot-lineas { list-style: none; margin: 0; padding: 0; }
+.bot .sube, .bot-mosaico .sube { color: var(--bien); }
+.bot .baja, .bot-mosaico .baja { color: var(--rojo); }
+
+/* El color del brillo es el estado. */
+/* color: las utilidades .bien y .rojo de estilos.css teñirían toda la portada */
+.bot-portada { --brillo: rgb(62 207 142 / .28); color: var(--tinta); position: relative; text-align: center; padding: 18px 0 14px; }
+.bot-portada::before { content: ""; position: absolute; z-index: -1; inset: -90px -16px -30px; background: radial-gradient(75% 70% at 50% 0, var(--brillo), transparent 100%); pointer-events: none; }
+.bot-portada.gris { --brillo: rgb(160 160 170 / .24); }
+.bot-portada.rojo { --brillo: rgb(255 107 111 / .3); }
+.bot-portada.ambar { --brillo: rgb(249 126 43 / .3); }
+.bot-portada h1 { margin: 4px 0; }
+.bot-cifra, .bot-cifra-media { margin: 2px 0; font-weight: 700; line-height: 1.1; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+.bot-cifra { font-size: clamp(2.2rem, 13vw, 3.6rem); }
+.bot-cifra-media { font-size: clamp(1.6rem, 8vw, 2.1rem); }
+.bot-cifra small, .bot-cifra-media small { font-size: .55em; color: var(--suave); }
+.bot-variacion { margin: 2px 0; font-weight: 600; font-variant-numeric: tabular-nums; }
+.bot-cuando { font-size: .8rem; }
+.bot-red { margin-top: 8px; }
+.bot-red button { min-width: 11rem; }
+
+.bot-selector { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 4px; padding: 4px; margin: 4px 0 14px; background: var(--hoja); border-radius: 999px; }
+.bot-selector button { display: flex; align-items: center; justify-content: center; gap: 8px; padding: 6px 10px; line-height: 1.15; font-size: .9rem; background: none; border-color: transparent; border-radius: 999px; }
+.bot-selector button[aria-pressed="true"] { background: var(--tinta); border-color: var(--tinta); color: #000; }
+.bot-punto { flex: none; width: 9px; height: 9px; border-radius: 50%; background: var(--bien); }
+.bot-punto.gris { background: var(--suave); }
+.bot-punto.rojo { background: var(--rojo); }
+.bot-punto.ambar { background: var(--mostaza); }
+
+.bot-detalle.viejo { opacity: .6; filter: saturate(.35); }
+.bot .bot-chips { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; }
+.bot-chip { display: inline-flex; align-items: center; gap: 6px; margin: 0; padding: 5px 12px; border-radius: 999px; background: var(--chip); font-size: .8rem; font-weight: 600; }
+.bot-chip.punto::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--bien); }
+.bot-chip.punto.gris::before { background: var(--suave); }
+.bot-chip.punto.rojo::before { background: var(--rojo); }
+.bot-chip.punto.ambar::before { background: var(--mostaza); }
+.bot-chip.real { background: var(--rojo); color: #000; letter-spacing: .03em; }
+.bot-proxima { display: flex; justify-content: center; align-items: center; gap: 6px; margin: 10px 0; text-align: center; font-size: .82rem; }
+.bot-proxima .bot-icono { width: 16px; height: 16px; }
+.bot-manejo { margin: 12px 0 18px; }
+.bot-manejo .botones { margin: 0; }
+.bot-manejo button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 52px; border-radius: 999px; }
+.bot-manejo p { text-align: center; font-size: .82rem; }
+.bot-manejo button:disabled { background: var(--chip); border-color: var(--chip); color: var(--suave); }
+
+.bot-modulo { margin: 0 0 22px; }
+.bot-modulo h2 { margin-bottom: 4px; }
+.bot-modulo .curva { margin-top: 10px; }
+.bot-lista > li { padding: 10px 0; border-top: 1px solid var(--linea); }
+.bot-lista > li:first-child { border-top: 0; }
+.bot-linea { display: flex; justify-content: space-between; gap: 10px; }
+.bot-linea > :first-child { min-width: 0; }
+.bot-linea > :last-child { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.bot-linea.suave { font-size: .8rem; }
+.bot-barra { height: 6px; margin: 6px 0 4px; border-radius: 3px; background: var(--chip); overflow: hidden; }
+.bot-barra > span { display: block; height: 100%; border-radius: 3px; background: var(--azul); }
+.bot-lista .efectivo .bot-barra > span { background: var(--suave); }
+
+.bot-lista > li:has(.bot-fila) { padding: 0; }
+.bot-fila { display: flex; justify-content: space-between; align-items: center; gap: 12px; width: 100%; min-height: 56px; padding: 8px 0; border: 0; border-radius: 0; background: none; text-align: left; font-weight: 500; }
+.bot-fila > span:first-of-type { min-width: 0; }
+.bot-fila span > .suave { display: block; font-size: .8rem; }
+.bot-cambio { flex: none; font-weight: 600; font-variant-numeric: tabular-nums; }
+.bot .bot-avisos { margin-bottom: 18px; }
+.bot-avisos .bot-fila { justify-content: flex-start; padding: 8px 14px; margin-bottom: 6px; border-radius: 18px; background: var(--mostaza-fondo); font-size: .88rem; }
+.bot-avisos .bot-icono { color: var(--mostaza); }
+.bot-dos { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+
+.bot-decision { display: flex; align-items: center; gap: 12px; width: 100%; margin: 0 0 22px; padding: 14px; border-radius: 24px; background: linear-gradient(160deg, #283740, #1c2226); border-color: #3f5a70; text-align: left; font-weight: 500; }
+.bot-decision > span:nth-child(2) { flex: 1; min-width: 0; }
+.bot-decision strong { display: block; }
+.bot-lineas li { padding: 9px 0; border-top: 1px solid var(--linea); }
+.bot-tiempo li { display: grid; grid-template-columns: 4.6rem minmax(0, 1fr); gap: 10px; padding: 8px 0; border-top: 1px solid var(--linea); font-size: .9rem; }
+.bot-tiempo li:first-child { border-top: 0; }
+.bot-tiempo .suave { font-size: .75rem; font-variant-numeric: tabular-nums; }
+
+.bot-vacio { display: flex; flex-direction: column; align-items: center; gap: 6px; margin: 0 0 22px; padding: 26px 18px; text-align: center; background: var(--hoja); border-radius: 24px; }
+.bot-vacio h2, .bot-vacio p { margin: 0; }
+.bot-pasos li { display: flex; align-items: center; gap: 14px; padding: 12px 0; }
+.bot-pasos li > span:last-child { min-width: 0; }
+.bot-pasos strong, .bot-pasos .suave { display: block; }
+.bot-pegar { margin-top: 10px; }
+.bot-conexion { display: block; margin: 8px auto 0; }
+
+.bot-sugeridos { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.bot-sugeridos button[aria-pressed="true"] { background: var(--tinta); border-color: var(--tinta); color: #000; }
+.bot-envio { font-weight: 600; }
+.bot-envio:empty { margin: 0; }
+button.principal.bot-parar { background: var(--rojo); border-color: var(--rojo); }
+
+.bot-mosaico { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-width: 0; padding: 14px; border-radius: 24px; background: var(--hoja); border-color: #252525; text-align: left; font-weight: 500; }
+.bot-mosaico > * { max-width: 100%; }
+.bot-mosaico-nombre { display: flex; align-items: center; gap: 6px; color: var(--suave); font-size: .8rem; }
+.bot-mosaico strong { font-size: 1.25rem; line-height: 1.2; font-variant-numeric: tabular-nums; }
+.bot-mosaico .suave { font-size: .75rem; }
+.bot-mosaico .bot-variacion { font-size: .85rem; }
+.bot-mini { width: 100%; height: 30px; margin: 4px 0; fill: none; stroke: var(--azul); stroke-width: 2; }
+.bot-mini path { vector-effect: non-scaling-stroke; }
+
+.bot-esqueleto span { display: block; height: 56px; margin-bottom: 10px; border-radius: 16px; background: var(--hoja); animation: bot-late 1.2s ease-in-out infinite alternate; }
+@keyframes bot-late { to { opacity: .45; } }
+@media (prefers-reduced-motion: reduce) { .bot-esqueleto span { animation: none; } }
+
+.bot.entra { animation: bot-entra .22s ease-out; }
+@keyframes bot-entra { from { opacity: 0; transform: translateY(8px); } }
+@media (prefers-reduced-motion: reduce) { .bot.entra { animation: none; } }

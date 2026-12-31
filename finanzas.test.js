@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { vacio, ciclo, disponible, simular, hormiga, proximosPagos, parsearMonto, validar, efectoExtra,
-  repartoCuota, soloMinimos, dineroExtra, frecuentes } from './finanzas.js';
+  repartoCuota, soloMinimos, dineroExtra, frecuentes, gastoPorDia, gastoPorCategoria, ritmo } from './finanzas.js';
 
 const base = (extra = {}) => {
   const e = vacio();
@@ -233,4 +233,28 @@ test('el pago extra a deudas se aparta una sola vez', () => {
   // Nunca aparta más de lo que se debe
   Object.assign(e, { cuadre: null, pagos: [], deudas: [deuda('a', 25000, 20000)] });
   assert.equal(queda(), 275000);
+});
+
+test('gasto por día y por categoría', () => {
+  const e = base({ movimientos: [gasto(500, '2026-03-10'), gasto(700, '2026-03-10'), gasto(300, '2026-03-04'), gasto(900, '2026-03-03'),
+    { ...gasto(200, '2026-03-09'), categoria: 'taxi' }, { ...gasto(5000, '2026-03-09'), tipo: 'ingreso' }] });
+  const dias = gastoPorDia(e, '2026-03-10');
+  assert.equal(dias.length, 7);
+  assert.deepEqual(dias[0], { fecha: '2026-03-04', total: 300 });
+  assert.deepEqual(dias[5], { fecha: '2026-03-09', total: 200 });
+  assert.equal(dias[6].total, 1200);
+  assert.deepEqual(gastoPorCategoria(e, '2026-03-10'), [['cafe', 2400], ['taxi', 200]]);
+});
+
+test('ritmo del mes', () => {
+  const d = { inicio: '2026-03-01', fin: '2026-04-01', dias: 31, disponible: 750, gastos: 250, cuadre: null };
+  assert.deepEqual(ritmo(d), { parte: 0.75, marca: 1 });
+  assert.equal(ritmo({ ...d, disponible: -10 }).parte, 0);
+  assert.equal(ritmo({ ...d, dias: 10, cuadre: { fecha: '2026-03-12' } }).marca, 0.5);
+});
+
+test('historia de la deuda baja hasta cero', () => {
+  const plan = simular([deuda('a', 100000, 25000)], 0, 'avalancha');
+  assert.deepEqual(plan.historia, [100000, 75000, 50000, 25000, 0]);
+  assert.equal(plan.historia.length, plan.meses + 1);
 });

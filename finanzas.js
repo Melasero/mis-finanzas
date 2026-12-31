@@ -84,6 +84,30 @@ export function disponible(estado, hoy) {
   };
 }
 
+// Lo gastado cada uno de los últimos n días, del más antiguo a hoy.
+export const gastoPorDia = (estado, hoy, n = 7) => Array.from({ length: n }, (_, i) => {
+  const fecha = sumarDias(hoy, i - n + 1);
+  return { fecha, total: suma(estado.movimientos.filter(m => m.tipo === 'gasto' && m.fecha === fecha)) };
+});
+
+// Gastos del ciclo sumados por categoría, de mayor a menor.
+export function gastoPorCategoria(estado, hoy) {
+  const total = {};
+  for (const m of enCiclo(estado.movimientos, ciclo(hoy, estado.ajustes.diaPago))) {
+    if (m.tipo === 'gasto') total[m.categoria] = (total[m.categoria] ?? 0) + m.monto;
+  }
+  return Object.entries(total).sort((a, b) => b[1] - a[1]);
+}
+
+// Sobre lo que devuelve disponible(): parte del dinero libre que queda y parte de los días que quedan (0 a 1).
+export function ritmo(d) {
+  const acotar = v => Math.max(0, Math.min(1, v));
+  return {
+    parte: d.disponible > 0 ? acotar(d.disponible / (d.disponible + d.gastos)) : 0,
+    marca: acotar(d.dias / diasEntre(d.cuadre ? d.cuadre.fecha : d.inicio, d.fin)),
+  };
+}
+
 export const tasaMensual = tea => Math.pow(1 + tea / 100, 1 / 12) - 1;
 
 export function ordenar(deudas, metodo) {
@@ -93,11 +117,12 @@ export function ordenar(deudas, metodo) {
 export function simular(deudas, extra, metodo) {
   const activas = ordenar(deudas.filter(d => d.saldo > 0), metodo).map(d => ({ ...d, r: tasaMensual(d.tea) }));
   const orden = activas.map(d => ({ id: d.id, nombre: d.nombre, mes: null }));
-  if (!activas.length) return { estado: 'sinDeudas', meses: 0, interes: 0, orden, sinCubrir: [] };
+  if (!activas.length) return { estado: 'sinDeudas', meses: 0, interes: 0, orden, sinCubrir: [], historia: [0] };
   const sinCubrir = activas.filter(d => d.cuota <= Math.round(d.saldo * d.r)).map(d => d.id);
   // El presupuesto no baja al terminar una deuda: así su cuota pasa a la siguiente.
   const presupuesto = extra + suma(activas, d => d.cuota);
   let interes = 0;
+  const historia = [suma(activas, d => d.saldo)]; // lo que se debe hoy y al cerrar cada mes
   for (let mes = 1; mes <= 600; mes++) {
     let queda = presupuesto;
     const pagar = (d, tope) => {
@@ -113,10 +138,11 @@ export function simular(deudas, extra, metodo) {
     for (const d of activas) pagar(d, d.cuota);
     for (const d of activas) pagar(d, queda);
     activas.forEach((d, i) => { if (d.saldo === 0 && !orden[i].mes) orden[i].mes = mes; });
-    if (orden.every(o => o.mes)) return { estado: 'ok', meses: mes, interes, orden, sinCubrir };
+    historia.push(suma(activas, d => d.saldo));
+    if (orden.every(o => o.mes)) return { estado: 'ok', meses: mes, interes, orden, sinCubrir, historia };
     if (suma(activas, d => d.saldo) > 1e14) break;
   }
-  return { estado: 'nunca', meses: null, interes: null, orden, sinCubrir };
+  return { estado: 'nunca', meses: null, interes: null, orden, sinCubrir, historia };
 }
 
 // Primer mes: cuánto de la cuota es interés y cuánto baja la deuda (negativo = la deuda crece).

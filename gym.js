@@ -4,15 +4,15 @@ import { GRUPOS, EJERCICIOS, PROGRAMAS } from './ejercicios.js';
 
 // De menor a mayor; `top` es el límite superior del porcentaje.
 export const RANGOS = [
-  { id: 'hierro', nombre: 'Hierro', top: 100, color: '#9aa0a8' },
-  { id: 'bronce', nombre: 'Bronce', top: 79, color: '#d08a52' },
-  { id: 'plata', nombre: 'Plata', top: 61, color: '#d5dde5' },
-  { id: 'oro', nombre: 'Oro', top: 45, color: '#f2c14e' },
-  { id: 'rubi', nombre: 'Rubí', top: 31, color: '#f2617a' },
-  { id: 'esmeralda', nombre: 'Esmeralda', top: 20, color: '#3ecf8e' },
-  { id: 'diamante', nombre: 'Diamante', top: 11, color: '#6cc7ff' },
-  { id: 'campeon', nombre: 'Campeón', top: 5, color: '#b78cff' },
-  { id: 'titan', nombre: 'Titán', top: 1, color: '#ff8a3d' },
+  { id: 'hierro', nombre: 'Hierro', top: 100, color: '#9aa3ad', color2: '#5d646d' },
+  { id: 'bronce', nombre: 'Bronce', top: 79, color: '#e0a06a', color2: '#a35f2c' },
+  { id: 'plata', nombre: 'Plata', top: 61, color: '#cdd5e2', color2: '#8f9bad' },
+  { id: 'oro', nombre: 'Oro', top: 45, color: '#ffd666', color2: '#d99a1c' },
+  { id: 'rubi', nombre: 'Rubí', top: 31, color: '#ea4c5f', color2: '#d81532' },
+  { id: 'esmeralda', nombre: 'Esmeralda', top: 20, color: '#4fe0a0', color2: '#159a63' },
+  { id: 'diamante', nombre: 'Diamante', top: 11, color: '#8fdcff', color2: '#3f9fe8' },
+  { id: 'campeon', nombre: 'Campeón', top: 5, color: '#c9a4ff', color2: '#8a4dff' },
+  { id: 'titan', nombre: 'Titán', top: 1, color: '#ffb066', color2: '#ff5a1f' },
 ];
 
 export const vacioGym = () => ({

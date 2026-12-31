@@ -1,0 +1,82 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { validarEnlace, validarRespuesta, conservar, resumen, ordenarBots, hace, tapar } from './bot-vista.js';
+
+const TOKEN = 'token_inventado-de_prueba_123456';
+
+test('solo acepta el enlace del panel en la red de la casa', () => {
+  for (const host of ['192.168.0.10', '10.0.0.5', '172.16.0.1', '172.31.255.254', '127.0.0.1']) {
+    assert.equal(validarEnlace(` http://${host}:8765/${TOKEN}/ `), `http://${host}:8765/${TOKEN}/`);
+  }
+  const malos = [
+    `https://192.168.0.10:8765/${TOKEN}/`, `http://8.8.8.8:8765/${TOKEN}/`, `http://172.32.0.1:8765/${TOKEN}/`,
+    `http://127.0.0.2:8765/${TOKEN}/`, `http://192.168.0.010:8765/${TOKEN}/`, `http://192.168.0.256:8765/${TOKEN}/`,
+    `http://192.168.0.10/${TOKEN}/`, `http://192.168.0.10:70000/${TOKEN}/`, `http://192.168.0.10:8765/${TOKEN}`,
+    `http://192.168.0.10:8765/corto/`, `http://192.168.0.10:8765/a/${TOKEN}/`, `http://yo@192.168.0.10:8765/${TOKEN}/`,
+    `http://192.168.0.10:8765/${TOKEN}/?x=1`, `http://192.168.0.10:8765/${TOKEN}/#x`, `http://192.168.0.10.example.com:80/${TOKEN}/`,
+    'javascript:alert(1)', '', null, 7,
+  ];
+  for (const enlace of malos) assert.equal(validarEnlace(enlace), null, String(enlace));
+});
+
+const bot = (cambios = {}) => ({
+  id: 'actual', nombre: 'Bot estable', error: null, modo: 'simulado', parado: false, estado: 'trabajando',
+  mercado_abierto: null, ultimo_mes: null, proxima_revision: null, ultima_revision: null, perdida_maxima_usd: 100,
+  cuenta: { conectada: true, desactualizado: false, error: null,
+    datos: { capital: 1100, efectivo: 100, ganancia: 100, aviso_sin_compras: null, posiciones: [{ nombre: 'Oro', valor: 1000, ganancia: null }] } },
+  evolucion: [['01/12 11:00', 1000]], decision: { titulo: 'Decisión', lineas: [] }, simbolos: [], actividad: [], avisos: [],
+  actualizado: 1, desactualizado: false, extra: '<img>', ...cambios,
+});
+
+test('valida la respuesta y descarta lo que no conoce', () => {
+  const { bots } = validarRespuesta({ bots: [bot(), { id: 'crecimiento', nombre: 'Bot de crecimiento', error: 'sin config' }] });
+  assert.equal(bots[0].extra, undefined);
+  assert.equal(bots[1].error, 'sin config');
+  assert.equal(validarRespuesta({ bots: [bot({ cuenta: { conectada: false } })] }).bots[0].cuenta.datos, null);
+  const raros = [
+    null, [], {}, { bots: [] }, { bots: [bot(), bot()] }, { bots: [bot({ id: 'otro' })] },
+    { bots: [bot({ nombre: 'x'.repeat(601) })] }, { bots: [bot({ estado: '__proto__' })] },
+    { bots: [bot({ perdida_maxima_usd: Infinity })] }, { bots: [bot({ evolucion: [['a', '1']] })] },
+    { bots: [bot({ evolucion: Array(401).fill(['a', 1]) })] }, { bots: [bot({ avisos: 'hola' })] },
+    { bots: [bot({ parado: 'no' })] },
+  ];
+  for (const r of raros) assert.throws(() => validarRespuesta(r));
+});
+
+test('suma los bots sin contar el que falla', () => {
+  const { bots } = validarRespuesta({ bots: [bot(), { id: 'crecimiento', nombre: 'Bot de crecimiento', error: 'x' }] });
+  const r = resumen(bots);
+  assert.equal(r.capital, 1100);
+  assert.equal(r.pct, 10);
+  assert.deepEqual(r.sin, ['Bot de crecimiento']);
+  assert.equal(resumen([bots[1]]), null);
+});
+
+test('el de crecimiento va primero solo en la cuenta de práctica', () => {
+  const de = modo => ordenarBots([{ id: 'actual' }, { id: 'crecimiento', modo }])[0].id;
+  assert.equal(de('paper'), 'crecimiento');
+  assert.equal(de('simulado'), 'actual');
+});
+
+test('dice hace cuánto', () => {
+  assert.equal(hace(0, 30_000), 'hace un momento');
+  assert.equal(hace(0, 5 * 60_000), 'hace 5 min');
+  assert.equal(hace(0, 3 * 3_600_000), 'hace 3 h');
+  assert.equal(hace(0, 86_400_000), 'hace 1 día');
+  assert.equal(hace(10_000, 0), 'hace un momento');
+});
+
+test('tapa los montos en dólares de las frases, no los porcentajes ni las fechas', () => {
+  assert.equal(tapar('Depósito de 100.00 USD ficticios. Capital: 1,200.50 USD.'), 'Depósito de •••• USD ficticios. Capital: •••• USD.');
+  assert.equal(tapar('Perdió $1,000.00, un 5.0 % el 3 de enero'), 'Perdió $ ••••, un 5.0 % el 3 de enero');
+});
+
+test('mientras un bot carga se queda lo que ya había de él', () => {
+  const crec = bot({ id: 'crecimiento', modo: 'paper' });
+  const viejos = validarRespuesta({ bots: [bot(), crec] });
+  const nuevos = validarRespuesta({ bots: [bot(), { id: 'crecimiento', nombre: 'Bot de crecimiento', error: 'Cargando…' }] });
+  assert.equal(conservar(nuevos, viejos).bots[1], viejos.bots[1]);
+  assert.equal(conservar(nuevos, null).bots[1].error, 'Cargando…');
+  assert.equal(ordenarBots(nuevos.bots)[0].id, 'crecimiento');
+  assert.deepEqual(resumen(nuevos.bots).sin, []);
+});
