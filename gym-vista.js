@@ -1,8 +1,10 @@
 // Pantallas del gimnasio. Los cálculos viven en gym.js; aquí solo se pinta y se guarda.
 import {
   RANGOS, vacioGym, validarGym, ejercicio, unRM, carga, rango, marcas, rangos, siguienteSerie, volumen,
-  crearSesion, sugerir, terminar, minutos, calendario, racha, constancia, volumenSemanal, generar, costoPorEntreno,
+  crearSesion, sugerir, marcaAnterior, terminar, minutos, calendario, racha, constancia, volumenSemanal, generar, costoPorEntreno,
+  semanaActual, resumenSemana, momento,
 } from './gym.js';
+import { anillo, barras, curva } from './graficas.js';
 import { EJERCICIOS, GRUPOS, EQUIPOS, PROGRAMAS } from './ejercicios.js';
 import { mapa, LADO } from './mapa.js';
 import { sumarDias, diasEntre } from './finanzas.js';
@@ -18,6 +20,8 @@ const SECUNDARIO = '#4b3879';
 const SVG = 'http://www.w3.org/2000/svg';
 
 const TRAZOS = {
+  persona: 'M12 4a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM4 21c1-4 4-6 8-6s7 2 8 6',
+  peso: 'M5 4h14l2 17H3zM8 10c2-2 6-2 8 0M12 11l2-3',
   llama: 'M12 3c1 4 6 6 6 11a6 6 0 0 1-12 0c0-2 1-4 2-5 0 2 1 3 2 3 1-3 0-6 2-9z',
   bajar: 'M6 9l6 6 6-6', mas: 'M12 5v14M5 12h14', check: 'M5 13l4 4 10-10',
   girar: 'M4 12c0-3 4-5 8-5s8 2 8 5-4 5-8 5M15 14l-3 3 3 3',
@@ -176,6 +180,9 @@ export function crearGimnasio({
   let resultado = null;
   let pestanaBiblio = 'rutinas';
   let ladoRangos = 'frente';
+  let ultimaPantalla = ''; // la entrada escalonada solo al cambiar de pantalla, no en cada repintado
+  let recien = null; // serie recién marcada, para animarla una vez
+  const abiertos = new Set(); // secciones plegadas que el usuario abrió
   const filtro = { texto: '', musculo: '', equipo: '' };
 
   // ---------- guardado ----------
@@ -246,6 +253,41 @@ export function crearGimnasio({
     const n = racha(gym, fechaHoy());
     return h('span', { class: 'racha' + (n ? ' viva' : ''), role: 'img', 'aria-label': `Racha: ${plural(n, 'semana', 'semanas')}` }, icono('llama'), String(n));
   };
+
+  // Sección plegada que recuerda si estaba abierta al repintar.
+  const plegado = (clave, titulo, ...contenido) => h('details', {
+    class: 'tarjeta plegado', 'data-plegado': clave, open: abiertos.has(clave),
+    ontoggle: ev => { abiertos[ev.target.open ? 'add' : 'delete'](clave); },
+  }, h('summary', {}, icono(clave === 'peso' ? 'peso' : 'persona'), h('span', {}, titulo), icono('bajar')), ...contenido);
+  const cifrasFila = lista => h('dl', { class: 'marcador' },
+    lista.map(([valor, rotulo]) => h('div', {}, h('dt', {}, rotulo), h('dd', { class: String(valor).length > 5 ? 'larga' : null }, String(valor)))));
+  const vacio = (gesto, texto) => h('div', { class: 'vacio-chica' }, chica(gesto, 'chiquita'), h('p', {}, texto));
+  // Mensaje junto a la chica, según lo que de verdad pasó.
+  function frase(hoy, cal) {
+    const n = racha(gym, hoy);
+    const sig = cal?.siguiente;
+    const rutina = sig && cal.programa.rutinas[sig.rutina].nombre;
+    const vuelve = cal?.semanas.flat().find(d => d.fecha > hoy && d.estado === 'pendiente');
+    return {
+      hecho: ['feliz', 'Hoy ya cumpliste.', n > 1 ? `${n} semanas seguidas. ¡Qué nivel!` : 'Ahora toca descansar y comer bien.'],
+      toca: ['feliz', 'Hoy toca entrenar.', `Te espero en «${rutina}».`],
+      descanso: ['normal', 'Hoy descansas.', vuelve ? `Vuelves el ${DIAS[diaSemana(vuelve.fecha)].toLowerCase()} ${verFecha(vuelve.fecha)}` : 'Recupera fuerzas.'],
+      completa: ['feliz', '¡Semana completa!', 'Descansa o haz un entreno libre.'],
+      terminado: ['feliz', '¡Plan terminado!', '¿Vamos por el siguiente?'],
+      racha: ['feliz', `Racha de ${plural(n, 'semana', 'semanas')}.`, 'No la cortes: elige tu programa.'],
+      vuelta: ['normal', 'Qué bueno verte.', 'Retomemos: elige un programa.'],
+      nuevo: ['feliz', 'Hola, soy tu guía.', 'Elige un programa y empezamos.'],
+    }[momento(gym, hoy)];
+  }
+  function portadaPrograma(p, clase = '') {
+    const tuyo = gym.plan?.programa === p.id;
+    return boton([
+      foto(p.foto, 'fondo'),
+      tuyo && h('span', { class: 'dia-chip' }, '✓ Tu plan'),
+      h('strong', {}, p.nombre),
+      h('small', {}, `${EQUIPO_PROGRAMA[p.equipo]} · ${p.dias.length} días/semana`),
+    ], () => hojaPrograma(p.id), { class: 'portada-prog ' + clase });
+  }
 
   // Una sola serie. Cada marca se puede tocar o enfocar para leer su valor.
   function grafica(puntos, tipo, titulo) {
@@ -332,7 +374,7 @@ export function crearGimnasio({
     const falta = Math.ceil((a.descanso.hasta - ahora) / 1000);
     if (falta > 0) {
       for (const el of document.querySelectorAll('[data-reloj="descanso"]')) el.textContent = reloj(falta);
-      for (const el of document.querySelectorAll('[data-reloj="barra"]')) el.value = Math.min(falta, a.descanso.total);
+      for (const el of document.querySelectorAll('[data-reloj="barra"]')) el.style.strokeDashoffset = 100 - Math.min(1, falta / el.dataset.total) * 100;
       return;
     }
     // Si terminó hace rato (app cerrada), se quita sin sonar.
@@ -386,7 +428,7 @@ export function crearGimnasio({
   const temas = [...document.querySelectorAll('meta[name="theme-color"]')].map(m => [m, m.content]);
   // Todo lo que no es el contenido: tema, barra, banda del entreno minimizado y pantalla encendida.
   function marco(activo) {
-    if (!activo) enEntreno = false;
+    if (!activo) { enEntreno = false; ultimaPantalla = ''; }
     const cuerpo = document.body.classList;
     cuerpo.toggle('gym', activo);
     cuerpo.toggle('en-entreno', enEntreno);
@@ -485,50 +527,85 @@ export function crearGimnasio({
   function tarjetaEntreno(programa, indice, rotulo) {
     const r = programa.rutinas[indice];
     const datos = { nombre: r.nombre, origen: { programa: programa.id, rutina: indice }, ejercicios: r.ejercicios };
+    const series = r.ejercicios.reduce((t, x) => t + x.series, 0);
+    const musculos = nombresMusculos(r.ejercicios).split(', ').filter(Boolean);
     return h('section', { class: 'tarjeta proxima' },
       foto(fotoDe(programa, indice), 'fondo'),
       h('p', { class: 'dia-chip' }, rotulo),
       h('h2', {}, r.nombre),
-      h('p', {}, `${minutos(r.ejercicios)} min · ${plural(r.ejercicios.length, 'ejercicio', 'ejercicios')}`),
+      h('ul', { class: 'chips', 'aria-label': 'Resumen' },
+        [`${minutos(r.ejercicios)} min`, plural(series, 'serie', 'series'), ...musculos.slice(0, 3), musculos.length > 3 && `+${musculos.length - 3}`]
+          .filter(Boolean).map(t => h('li', {}, t))),
       boton('Empezar', () => empezar(datos), { class: 'principal' }),
       boton('Ver ejercicios', () => hojaDetalle(datos), { class: 'velado' }));
+  }
+
+  function tiraSemana(hoy) {
+    const NOMBRES = { hecho: 'hecho', previsto: 'previsto', descanso: 'descanso' };
+    return h('ol', { class: 'semana', 'aria-label': 'Tu semana' }, semanaActual(gym, hoy).map((d, i) => h('li', {
+      class: `es-${d.estado}` + (d.hoy ? ' es-hoy' : ''), role: 'listitem', 'aria-current': d.hoy ? 'date' : null,
+      'aria-label': `${DIAS[i]}${d.hoy ? ' (hoy)' : ''}: ${NOMBRES[d.estado]}`,
+    }, h('span', { 'aria-hidden': 'true' }, DIAS[i][0]), h('i', { 'aria-hidden': 'true' }, d.estado === 'hecho' ? icono('check') : String(Number(d.fecha.slice(8)))))));
+  }
+
+  function cifrasSemana(hoy) {
+    const r = resumenSemana(gym, hoy);
+    return cifrasFila([
+      [r.entrenos, 'Entrenos'],
+      r.volumen > 0 ? [num(Math.round(r.volumen)), 'Kg movidos'] : [r.series, 'Series'],
+      [racha(gym, hoy), 'Racha (sem.)'],
+    ]);
+  }
+
+  const atajos = () => h('div', { class: 'acciones atajos' },
+    filaAccion('libre', 'Entreno libre', 'Elige sobre la marcha', () => empezar({ nombre: 'Entreno libre', ejercicios: [] })),
+    filaAccion('preguntas', 'Crear con preguntas', 'Según tu tiempo y equipo', () => generador()));
+
+  function datosRangos() {
+    if (conPerfil() || luego()) return null;
+    return plegado('datos-inicio', 'Tus datos para los rangos',
+      h('p', { class: 'suave' }, 'Con tu sexo y peso corporal calculo tus rangos de fuerza; puedes entrenar sin ellos.'),
+      formPerfil('Guardar', false),
+      boton('Ahora no', () => { try { localStorage.setItem(LUEGO, '1'); } catch { /* volverá a salir */ } redibujar(); }, { class: 'enlace volver' }));
   }
 
   function vistaEntrenar() {
     const hoy = fechaHoy();
     const cal = calendario(gym, hoy);
-    let plan;
+    const [gesto, titulo, detalle] = frase(hoy, cal);
+    const arriba = [
+      cabecera('Entreno', chipRacha()),
+      h('div', { class: 'saludo' }, chica(gesto, 'guia'), h('p', { class: 'globo' }, h('strong', {}, titulo), detalle)),
+    ];
     if (!cal) {
-      plan = h('section', { class: 'tarjeta' }, h('h2', {}, 'Elige un programa'),
-        h('p', { class: 'suave' }, 'Cuatro semanas ya armadas, en casa, con mancuernas o en el gimnasio.'),
-        boton('Ver programas', hojaPlanes, { class: 'principal' }));
-    } else {
-      const { programa, siguiente: sig } = cal;
-      plan = [
-        h('div', { class: 'fila plan-cabecera' }, h('p', { class: 'etiqueta' }, 'Tu plan'), boton('Más planes', hojaPlanes, { class: 'enlace' })),
-        h('h2', {}, programa.nombre),
-        h('p', { class: 'suave' }, `Semana ${cal.semana} de ${programa.semanas} · ${plural(programa.dias.length, 'entreno', 'entrenos')}/semana`),
-        h('div', { class: 'fila' }, h('p', {}, h('strong', { class: 'cifra-grande' }, String(cal.hechos)), ` de ${cal.total} entrenos`),
-          boton('Programación', hojaProgramacion, { class: 'enlace' })),
-        segmentos(cal.hechos, cal.total, 'Entrenos del plan'),
-        sig
-          ? tarjetaEntreno(programa, sig.rutina, `${sig.fecha === hoy ? 'Hoy' : DIAS[diaSemana(sig.fecha)]} · ${verFecha(sig.fecha)}`)
-          : h('section', { class: 'tarjeta' }, h('h2', {}, cal.terminado ? 'Plan terminado' : 'Semana completa'),
-            h('p', { class: 'suave' }, cal.terminado ? 'Buen trabajo. Elige el siguiente.' : 'Buen trabajo. Descansa o haz un entreno libre.'),
-            cal.terminado && boton('Ver programas', hojaPlanes, { class: 'principal' })),
+      return [
+        arriba,
+        h('section', { class: 'bloque' },
+          h('div', { class: 'fila titulo-bloque' }, h('h2', {}, 'Elige un programa'), boton('Ver programas', hojaPlanes, { class: 'enlace' })),
+          h('div', { class: 'carril' }, PROGRAMAS.map(p => portadaPrograma(p)))),
+        gym.sesiones.length > 0 && cifrasSemana(hoy),
+        atajos(),
+        datosRangos(),
       ];
     }
+    const { programa, siguiente: sig } = cal;
     return [
-      cabecera('Entreno', chipRacha(), chica(cal && (cal.siguiente?.fecha === hoy || cal.semanas[cal.semana - 1].every(d => d.estado === 'hecho')) ? 'feliz' : 'normal', 'chiquita')),
-      !conPerfil() && !luego() && h('section', { class: 'tarjeta azulada' },
-        h('h2', {}, 'Tus datos para los rangos'),
-        h('p', { class: 'suave' }, 'Con tu sexo y peso corporal calculo tus rangos de fuerza; puedes entrenar sin ellos.'),
-        formPerfil('Guardar', false),
-        boton('Ahora no', () => { try { localStorage.setItem(LUEGO, '1'); } catch { /* volverá a salir */ } redibujar(); }, { class: 'enlace volver' })),
-      plan,
-      h('div', { class: 'acciones' },
-        filaAccion('libre', 'Entreno libre', 'Elige los ejercicios sobre la marcha', () => empezar({ nombre: 'Entreno libre', ejercicios: [] })),
-        filaAccion('preguntas', 'Crear con preguntas', 'Una rutina según tu tiempo y equipo', () => generador())),
+      arriba,
+      tiraSemana(hoy),
+      sig
+        ? tarjetaEntreno(programa, sig.rutina, `${sig.fecha === hoy ? 'Hoy' : sig.fecha < hoy ? 'Pendiente del ' + DIAS[diaSemana(sig.fecha)].toLowerCase() : DIAS[diaSemana(sig.fecha)]} · ${verFecha(sig.fecha)}`)
+        : h('section', { class: 'tarjeta cierre' }, h('h2', {}, cal.terminado ? 'Plan terminado' : 'Semana completa'),
+          h('p', {}, cal.terminado ? 'Buen trabajo. Elige el siguiente.' : 'Buen trabajo. Descansa o haz un entreno libre.'),
+          cal.terminado && boton('Ver programas', hojaPlanes, { class: 'principal' })),
+      h('section', { class: 'tarjeta avance' },
+        anillo({ parte: cal.hechos / cal.total, tam: 104, grosor: 10, color: 'var(--verde)', titulo: `Entrenos del plan: ${cal.hechos} de ${cal.total}` },
+          h('strong', {}, String(cal.hechos)), h('small', {}, `de ${cal.total}`)),
+        h('div', {}, h('p', { class: 'etiqueta' }, 'Tu plan'), h('h2', {}, programa.nombre),
+          h('p', { class: 'suave' }, `Semana ${cal.semana} de ${programa.semanas} · ${plural(programa.dias.length, 'entreno', 'entrenos')}/semana`)),
+        h('div', { class: 'enlaces' }, boton('Programación', hojaProgramacion, { class: 'enlace' }), boton('Más planes', hojaPlanes, { class: 'enlace' }))),
+      cifrasSemana(hoy),
+      atajos(),
+      datosRangos(),
     ];
   }
 
@@ -632,6 +709,7 @@ export function crearGimnasio({
       g.activa.descanso = total ? { hasta: Date.now() + total * 1000, total } : null;
     }, { pintar: false });
     if (!ok) return;
+    recien = { i, j };
     vibrar(40);
     const lista = gym.activa.ejercicios;
     if (!pendiente(lista[i])) {
@@ -672,7 +750,8 @@ export function crearGimnasio({
       olvidar(CRONO);
       cambiar(g => { g.activa.ejercicios[i].series[j].n = seg; });
     };
-    const fila = h('div', { class: 'serie' + (serie.hecha ? ' hecha' : primera ? ' siguiente' : ''), role: 'group', 'aria-label': `Serie ${j + 1}` },
+    const nueva = recien?.i === i && recien.j === j ? ' recien' : '';
+    const fila = h('div', { class: 'serie' + (serie.hecha ? ' hecha' + nueva : primera ? ' siguiente' : ''), role: 'group', 'aria-label': `Serie ${j + 1}` },
       h('span', { class: 'numero' }, String(j + 1)),
       entrada('kg', 'Kilos', 'decimal'),
       h('div', { class: 'reps' }, entrada('n', e.tipo === 'tiempo' ? 'Segundos' : 'Repeticiones', 'numeric'),
@@ -697,9 +776,16 @@ export function crearGimnasio({
       x.hasta = Math.max(Date.now(), x.hasta + seg * 1000);
       x.total = Math.max(x.total + seg, Math.ceil((x.hasta - Date.now()) / 1000), 1);
     });
+    const vuelta = clase => s('circle', { class: clase, cx: 60, cy: 60, r: 52, fill: 'none', 'stroke-width': 10, 'stroke-linecap': 'round', pathLength: 100 });
+    const arco = vuelta('anillo-parte');
+    arco.setAttribute('data-reloj', 'barra');
+    arco.setAttribute('data-total', d.total);
+    arco.setAttribute('stroke-dasharray', 100);
+    arco.style.strokeDashoffset = 100 - Math.min(1, falta / d.total) * 100;
     return h('section', { class: 'descanso', 'aria-label': 'Descanso' },
-      h('progress', { 'data-reloj': 'barra', max: d.total, value: Math.min(falta, d.total), 'aria-hidden': 'true' }),
-      h('div', {}, h('small', {}, 'Descanso'), h('strong', { 'data-reloj': 'descanso', role: 'timer' }, reloj(falta))),
+      h('div', { class: 'descanso-anillo' },
+        s('svg', { viewBox: '0 0 120 120', 'aria-hidden': 'true' }, vuelta('anillo-fondo'), arco),
+        h('div', {}, h('strong', { 'data-reloj': 'descanso', role: 'timer' }, reloj(falta)), h('small', {}, 'Descanso'))),
       boton('−15s', () => ajustar(-15), { class: 'redondo', 'data-foco': 'menos', 'aria-label': 'Quitar 15 segundos' }),
       boton('+15s', () => ajustar(15), { class: 'redondo', 'data-foco': 'mas15', 'aria-label': 'Sumar 15 segundos' }),
       botonIcono('saltar', 'Saltar descanso', () => cambiar(e => { e.activa.descanso = null; }), { class: 'redondo claro' }));
@@ -745,11 +831,15 @@ export function crearGimnasio({
       h('strong', { class: 'cronometro', 'data-reloj': 'total', role: 'timer' }, reloj((Date.now() - a.inicio) / 1000)),
       boton('Terminar', hojaTerminar));
     if (!x) {
-      return [arriba, h('section', { class: 'tarjeta' }, h('h2', {}, 'Entreno vacío'), h('p', { class: 'suave' }, 'Añade tu primer ejercicio.'),
+      return [arriba, h('section', { class: 'tarjeta' }, h('h2', {}, 'Entreno vacío'), vacio('normal', 'Añade tu primer ejercicio y arrancamos.'),
         boton('Añadir ejercicio', agregar, { class: 'principal' }))];
     }
     const e = infoEj(x.ej);
     const r = marcaDe(x.ej);
+    const listas = hechas(a), todas = totales(a);
+    const avance = h('div', { class: 'progreso-entreno' },
+      h('p', {}, h('strong', {}, `Ejercicio ${i + 1} de ${lista.length}`), h('span', {}, `${listas} de ${plural(todas, 'serie', 'series')}`)),
+      h('progress', { max: Math.max(1, todas), value: listas, 'aria-label': 'Series hechas del entreno' }));
     const carrusel = h('nav', { class: 'carrusel', 'aria-label': 'Ejercicios del entreno' },
       lista.map((y, k) => {
         const completo = y.series.length > 0 && !pendiente(y);
@@ -763,19 +853,28 @@ export function crearGimnasio({
       const el = carrusel.children[i];
       if (el) carrusel.scrollLeft = el.offsetLeft - carrusel.offsetLeft - (carrusel.clientWidth - el.offsetWidth) / 2;
     });
+    const grupo = Object.keys(GRUPOS).find(g => e.musculo in GRUPOS[g].musculos);
+    const meta = x.series.find(y => !y.hecha) ?? x.series.at(-1);
+    const antes = marcaAnterior(gym, x.ej);
     return [
-      arriba, carrusel,
-      h('div', { class: 'figura' }, mapa(coloresDe([x]), ladoDe(e.musculo), { etiqueta: `Músculo principal: ${MUSCULOS[e.musculo] ?? 'sin dato'}` })),
-      h('div', { class: 'fila titulo-ejercicio' }, h('h1', {}, e.nombre),
-        boton([insignia(r, 'chica'), h('span', {}, nombreRango(r))], () => hojaEjercicio(x.ej, 'rango'), { class: 'chip' }),
-        botonIcono('puntos', 'Más opciones del ejercicio', () => menuEjercicio(i))),
+      arriba, avance, carrusel,
+      h('section', { class: 'escena' },
+        grupo && h('div', { class: 'escena-foto', 'aria-hidden': 'true' }, foto(grupo, 'escena-img')),
+        h('div', { class: 'escena-datos' },
+          h('h1', {}, e.nombre),
+          meta && h('p', { class: 'objetivo' }, 'Objetivo: ', h('strong', {}, objetivoTexto({ ej: x.ej, series: x.series.length, objetivo: meta.n }))),
+          antes && h('p', { class: 'anterior' }, 'La última vez: ', h('span', {}, serieTexto(e, antes))),
+          h('div', { class: 'escena-botones' },
+            boton([insignia(r, 'chica'), h('span', {}, nombreRango(r))], () => hojaEjercicio(x.ej, 'rango'), { class: 'chip' }),
+            botonIcono('puntos', 'Más opciones del ejercicio', () => menuEjercicio(i)))),
+        h('div', { class: 'figura' }, mapa(coloresDe([x]), ladoDe(e.musculo), { etiqueta: `Músculo principal: ${MUSCULOS[e.musculo] ?? 'sin dato'}` }))),
       h('div', { class: 'pildoras' },
         boton([icono('guia'), 'Guía'], () => hojaEjercicio(x.ej, 'guia')),
         boton([icono('cambiar'), 'Reemplazar'], () => elegirEjercicio('Reemplazar ejercicio', id => reemplazarEnEntreno(i, id), x.ej)),
         boton([icono('reloj'), `Descanso ${reloj(x.descanso)}`], () => hojaDescanso(i))),
       h('div', { class: 'serie titulos', 'aria-hidden': 'true' },
         h('span', {}, 'Serie'), h('span', {}, e.manos === 2 ? 'KG c/u' : e.coef > 0 ? '+KG' : 'KG'), h('span', {}, e.tipo === 'tiempo' ? 'Segundos' : 'Repes'), h('span', {}, '✓')),
-      x.series.map((_, j) => filaSerie(i, j)),
+      h('div', { class: 'series' }, x.series.map((_, j) => filaSerie(i, j))),
       h('div', { class: 'series-botones' },
         boton([icono('mas'), 'Añadir serie'], () => cambiar(g => {
           const l = g.activa.ejercicios[i].series;
@@ -832,20 +931,28 @@ export function crearGimnasio({
       const que = { rm: '1RM', tiempo: 'Tiempo', peso: 'Peso' }[x.tipo];
       return `${que} ${num(x.valor)} ${unidad}` + (x.antes != null ? ` (antes ${num(x.antes)})` : '');
     };
+    const kg = Math.round(r.volumen);
     return [h('div', { class: 'resultado' },
       chica('feliz', 'media'),
-      h('p', { class: 'etiqueta' }, 'Entreno guardado'),
-      h('h1', {}, r.sesion.nombre),
+      h('header', {}, h('p', { class: 'etiqueta' }, 'Entreno guardado'), h('h1', {}, r.sesion.nombre)),
+      h('p', { class: 'gigante' }, h('strong', {}, kg > 0 ? num(kg) : String(r.series)),
+        h('span', {}, kg > 0 ? 'kg movidos' : r.series === 1 ? 'serie completada' : 'series completadas')),
       r.subidas.map(u => conRango(h('section', { class: 'logro' },
         h('p', { class: 'pildora' }, u.antes ? 'Subiste de rango' : 'Rango conseguido'),
         h('p', { class: 'rango-nombre' }, nombreRango(u.ahora)),
         h('p', { class: 'logro-ejercicio' }, infoEj(u.ej).nombre),
         h('div', { class: 'aro' }, insignia(u.ahora, 'enorme'))), u.ahora)),
-      r.records.length > 0 && h('section', { class: 'tarjeta' }, h('h2', {}, 'Récords nuevos'),
-        h('ul', { class: 'lista' }, r.records.map(x => h('li', { class: 'fila' }, h('span', {}, infoEj(x.ej).nombre), h('strong', {}, textoRecord(x)))))),
-      h('dl', { class: 'cifras' },
-        [r.volumen > 0 && ['Volumen', `${num(Math.round(r.volumen))} kg`], ['Series', String(r.series)], ['Duración', `${r.minutos} min`], ['Racha', plural(racha(gym, fechaHoy()), 'semana', 'semanas')]]
-          .filter(Boolean).map(([t, v]) => h('div', {}, h('dt', {}, t), h('dd', {}, v)))),
+      r.records.length > 0 && h('section', { class: 'records' }, h('h2', {}, r.records.length === 1 ? 'Récord nuevo' : 'Récords nuevos'),
+        h('ul', {}, r.records.map(x => {
+          const suRango = marcaDe(x.ej);
+          return conRango(h('li', { class: 'record' }, insignia(suRango),
+            h('span', {}, infoEj(x.ej).nombre, h('strong', {}, textoRecord(x)))), suRango);
+        }))),
+      cifrasFila([
+        kg > 0 ? [r.series, 'Series'] : [r.sesion.ejercicios.length, 'Ejercicios'],
+        [r.minutos, 'Minutos'],
+        [racha(gym, fechaHoy()), 'Racha (sem.)'],
+      ]),
       boton('Continuar', () => {
         resultado = null;
         if (history.state?.entreno) history.back();
@@ -865,30 +972,57 @@ export function crearGimnasio({
     h('h3', {}, 'Escalera'),
     escalera(null));
 
+  // Los 9 rangos en fila: alcanzados en color, el actual marcado y centrado.
+  function escaleraHorizontal(r) {
+    const tuyo = r ? posicion(r) : -1;
+    const lista = h('ol', { class: 'escalera-h', 'aria-label': 'Escalera de rangos' }, RANGOS.map((x, i) => conRango(h('li', {
+      class: i === tuyo ? 'actual' : i < tuyo ? 'logrado' : 'falta', 'aria-current': i === tuyo ? 'true' : null,
+    }, insignia(x), h('span', {}, x.nombre)), x)));
+    requestAnimationFrame(() => {
+      const el = lista.children[Math.max(0, tuyo)];
+      if (el) lista.scrollLeft = el.offsetLeft - lista.offsetLeft - (lista.clientWidth - el.offsetWidth) / 2;
+    });
+    return lista;
+  }
+  const barraRango = r => conRango(h('progress', { class: 'rango-avance', max: 100, value: r?.sp ?? 0, 'aria-label': 'Avance al siguiente escalón' }), r);
+
   function vistaRangos() {
     const todos = rangos(gym);
     const g = todos.global;
     const colores = Object.fromEntries(Object.entries(todos.musculos).filter(([, r]) => r).map(([m, r]) => [m, r.color]));
     return [
       cabecera('Rangos', boton('Cómo se calcula', hojaComo, { class: 'enlace' })),
-      !conPerfil() && h('section', { class: 'tarjeta' }, h('h2', {}, 'Faltan tus datos'),
-        h('p', { class: 'suave' }, 'Los rangos necesitan tu sexo y peso corporal.'),
-        boton('Completar en Perfil', () => irA('perfil'), { class: 'principal' })),
-      conRango(h('section', { class: 'tarjeta global' },
+      conRango(h('section', { class: 'global' },
         h('p', { class: 'etiqueta' }, todos.predicho ? 'Rango predicho' : 'Rango global'),
-        h('div', { class: 'fila' }, h('p', { class: 'rango-nombre' }, nombreRango(g)), insignia(g, 'grande-insignia')),
+        insignia(g, 'gema'),
+        h('p', { class: 'rango-nombre' }, nombreRango(g)),
         h('p', { class: 'suave' }, g ? topTexto(g.top) : 'Entrena y marca series para clasificar.'),
+        g && [barraRango(g), h('p', { class: 'puntos-rango' }, `${g.sp} / 100 al siguiente escalón`)],
         todos.predicho && [hexagonos(todos.clasificados, g),
           h('p', { class: 'suave' }, `Faltan ${plural(10 - todos.clasificados, 'ejercicio', 'ejercicios')} por clasificar.`)]), g),
-      h('div', { class: 'cuerpo-rangos' },
+      !conPerfil() && h('section', { class: 'tarjeta' }, h('h2', {}, 'Faltan tus datos'),
+        h('p', { class: 'suave' }, 'Los rangos necesitan tu sexo y peso corporal.'),
+        boton('Completar en Perfil', () => {
+          abiertos.add('datos');
+          irA('perfil');
+          document.querySelector('[data-plegado="datos"]')?.scrollIntoView({ block: 'start' });
+        }, { class: 'principal' })),
+      escaleraHorizontal(g),
+      conRango(h('div', { class: 'cuerpo-rangos' },
         mapa(colores, ladoRangos, {
           etiqueta: `Cuerpo de ${ladoRangos === 'frente' ? 'frente' : 'espalda'} coloreado por rango`,
           alTocar: m => hojaGrupo(Object.keys(GRUPOS).find(k => m in GRUPOS[k].musculos)),
         }),
-        botonIcono('girar', ladoRangos === 'frente' ? 'Ver espalda' : 'Ver de frente', () => { ladoRangos = ladoRangos === 'frente' ? 'espalda' : 'frente'; redibujar(); }, { 'data-foco': 'girar' })),
-      h('ul', { class: 'lista tarjetas grupos' }, Object.entries(GRUPOS).map(([k, grupo]) => {
+        botonIcono('girar', ladoRangos === 'frente' ? 'Ver espalda' : 'Ver de frente', () => { ladoRangos = ladoRangos === 'frente' ? 'espalda' : 'frente'; redibujar(); }, { 'data-foco': 'girar' })), g),
+      h('ul', { class: 'grupos-rango' }, Object.entries(GRUPOS).map(([k, grupo]) => {
         const r = todos.grupos[k];
-        return h('li', {}, boton([insignia(r), h('span', {}, grupo.nombre, conColor(h('small', {}, nombreRango(r)), r?.color ?? ''))], () => hojaGrupo(k), { class: 'item' }));
+        return h('li', {}, conRango(boton([
+          foto(k, 'fondo'),
+          insignia(r),
+          h('strong', {}, grupo.nombre),
+          h('small', {}, nombreRango(r)),
+          barraRango(r),
+        ], () => hojaGrupo(k), { class: 'grupo-carta' }), r));
       })),
     ];
   }
@@ -971,30 +1105,30 @@ export function crearGimnasio({
   }
 
   // ---------- biblioteca ----------
-  const itemRutina = (nombre, detalle, lista, alTocar, portada) => h('li', {},
-    boton([portada ? foto(portada, 'portada-mini') : h('span', { class: 'mini' }, mapa(coloresDe(lista), 'frente')), h('span', {}, nombre, h('small', {}, detalle))], alTocar, { class: 'item' }));
+  const itemRutina = (nombre, detalle, lista, alTocar) => h('li', {},
+    boton([h('span', { class: 'mini' }, mapa(coloresDe(lista), 'frente')), h('span', {}, nombre, h('small', {}, detalle))], alTocar, { class: 'item' }));
 
   function vistaBiblioteca() {
     const tab = (k, t) => boton(t, () => { pestanaBiblio = k; redibujar(); }, { 'data-foco': 'tab-' + k, 'aria-pressed': String(pestanaBiblio === k) });
+    const tuPlan = PROGRAMAS.find(p => p.id === gym.plan?.programa);
     return [
       cabecera('Biblioteca'),
       h('div', { class: 'pestanas' }, tab('rutinas', 'Rutinas'), tab('ejercicios', 'Ejercicios')),
       pestanaBiblio === 'ejercicios' ? listaEjercicios(id => hojaEjercicio(id, 'guia')) : [
-        h('div', { class: 'acciones' }, filaAccion('crear', 'Crear rutina', 'Elige tus ejercicios, series y descansos', () => editarRutina())),
+        tuPlan && portadaPrograma(tuPlan, 'destacada'),
+        h('div', { class: 'acciones atajos' }, filaAccion('crear', 'Crear rutina', 'Elige tus ejercicios, series y descansos', () => editarRutina())),
         h('h2', {}, 'Mis rutinas'),
         gym.rutinas.length
           ? h('ul', { class: 'lista tarjetas' }, gym.rutinas.map(r => itemRutina(r.nombre, plural(r.ejercicios.length, 'ejercicio', 'ejercicios'), r.ejercicios, () => hojaRutina(r.id))))
-          : h('p', { class: 'suave' }, 'Todavía no tienes rutinas propias.'),
+          : vacio('normal', 'Todavía no tienes rutinas propias.'),
         h('h2', {}, 'Programas'),
-        listaProgramas(),
+        listaProgramas(tuPlan?.id),
       ],
     ];
   }
 
   const EQUIPO_PROGRAMA = { casa: 'En casa', mancuernas: 'Mancuernas', gimnasio: 'Gimnasio' };
-  const listaProgramas = () => h('ul', { class: 'lista tarjetas' }, PROGRAMAS.map(p => itemRutina(p.nombre,
-    `${EQUIPO_PROGRAMA[p.equipo]} · ${p.dias.length} días/semana${gym.plan?.programa === p.id ? ' · ✓ tu plan' : ''}`,
-    [], () => hojaPrograma(p.id), p.foto)));
+  const listaProgramas = sin => h('ul', { class: 'portadas' }, PROGRAMAS.filter(p => p.id !== sin).map(p => h('li', {}, portadaPrograma(p))));
   const hojaPlanes = () => abrirHoja('Programas', listaProgramas());
 
   function activarPlan(id) {
@@ -1146,15 +1280,35 @@ export function crearGimnasio({
 
   function graficaSemanal(hoy) {
     const semanas = volumenSemanal(gym, hoy, 8);
-    if (semanas.some(x => x.volumen > 0)) {
-      return grafica(semanas.map(x => ({ etiqueta: verFecha(x.lunes), valor: x.volumen, texto: `${num(Math.round(x.volumen))} kg` })), 'barras', 'Volumen: kilos por semana, 8 semanas');
-    }
-    const puntos = semanas.map(({ lunes }) => {
+    const conKilos = semanas.some(x => x.volumen > 0);
+    const puntos = semanas.map(({ lunes, volumen: kg }, k) => {
       const domingo = sumarDias(lunes, 6);
-      const n = gym.sesiones.filter(x => x.fecha >= lunes && x.fecha <= domingo).reduce((t, x) => t + hechas(x), 0);
-      return { etiqueta: verFecha(lunes), valor: n, texto: plural(n, 'serie', 'series') };
+      const valor = conKilos ? kg : gym.sesiones.filter(x => x.fecha >= lunes && x.fecha <= domingo).reduce((t, x) => t + hechas(x), 0);
+      return { etiqueta: verFecha(lunes), valor, texto: conKilos ? `${num(Math.round(valor))} kg` : plural(valor, 'serie', 'series'), actual: k === semanas.length - 1 };
     });
-    return grafica(puntos, 'barras', 'Series por semana, 8 semanas');
+    if (!puntos.some(p => p.valor > 0)) return vacio('dormida', 'Sin entrenos en 8 semanas. Aquí verás tu avance.');
+    return [h('p', { class: 'suave' }, conKilos ? 'Kilos movidos por semana' : 'Series por semana'), barras({ puntos, titulo: conKilos ? 'Volumen: kilos por semana, 8 semanas' : 'Series por semana, 8 semanas' })];
+  }
+
+  function graficaPeso() {
+    const puntos = gym.pesos.slice(-20).map(x => ({ etiqueta: verFecha(x.fecha), valor: x.kg, texto: `${num(x.kg)} kg` }));
+    if (!puntos.length) return vacio('normal', 'Registra tu peso para ver cómo cambia.');
+    const ultimo = h('p', { class: 'cifra-grande' }, `${num(puntos.at(-1).valor)} kg`);
+    return puntos.length < 2 ? [ultimo, h('p', { class: 'suave' }, 'Con un registro más se dibuja la curva.')]
+      : [ultimo, curva({ puntos, titulo: 'Peso en kg', color: 'var(--azul)' })];
+  }
+
+  function resumenPerfil() {
+    const g = rangos(gym).global;
+    const kg = gym.sesiones.reduce((t, x) => t + volumen(x), 0);
+    return conRango(h('section', { class: 'resumen' },
+      h('div', { class: 'quien' }, chica(gym.sesiones.length ? 'feliz' : 'normal', 'guia'),
+        h('div', {}, h('p', { class: 'etiqueta' }, 'Tu rango'), h('div', { class: 'fila' }, insignia(g), h('p', { class: 'rango-nombre' }, nombreRango(g))))),
+      cifrasFila([
+        [gym.sesiones.length, 'Entrenos'],
+        kg > 0 ? [num(Math.round(kg)), 'Kg en total'] : [gym.sesiones.reduce((t, x) => t + hechas(x), 0), 'Series'],
+        [racha(gym, fechaHoy()), 'Racha (sem.)'],
+      ])), g);
   }
 
   function mapaCalor(hoy) {
@@ -1196,25 +1350,25 @@ export function crearGimnasio({
     const fechaPeso = h('input', { id: 'c-fecha-peso', name: 'fecha', type: 'date', value: hoy, max: hoy });
     return [
       cabecera('Perfil', chipRacha()),
-      h('section', { class: 'tarjeta' }, h('h2', {}, 'Tus datos'), formPerfil('Guardar datos', true)),
+      resumenPerfil(),
+      h('section', { class: 'tarjeta' }, h('h2', {}, 'Por semana'), graficaSemanal(hoy)),
+      h('section', { class: 'tarjeta' }, h('h2', {}, 'Constancia'), mapaCalor(hoy)),
+      h('section', { class: 'tarjeta' }, h('h2', {}, 'Peso corporal'), graficaPeso()),
       h('section', { class: 'tarjeta' }, h('h2', {}, 'Historial'),
         sesiones.length
           ? [h('ul', { class: 'lista' }, sesiones.slice(0, 5).map(filaSesion)),
             sesiones.length > 5 && boton(`Ver todos (${sesiones.length})`, () => abrirHoja('Historial', h('ul', { class: 'lista' }, sesiones.map(filaSesion))), { class: 'enlace' })]
-          : h('p', { class: 'suave' }, 'Tus entrenos terminados aparecerán aquí.')),
-      h('section', { class: 'tarjeta' }, h('h2', {}, 'Por semana'), graficaSemanal(hoy)),
-      h('section', { class: 'tarjeta' }, h('h2', {}, 'Constancia'), mapaCalor(hoy)),
-      h('section', { class: 'tarjeta' }, h('h2', {}, 'Peso corporal'),
-        grafica(gym.pesos.slice(-20).map(x => ({ etiqueta: verFecha(x.fecha), valor: x.kg, texto: `${num(x.kg)} kg` })), 'linea', 'Peso en kg'),
-        formulario([
-          campo('kg', 'Registrar peso (kg)', { inputmode: 'decimal' }),
-          h('label', { for: 'c-fecha-peso' }, 'Fecha'), fechaPeso,
-        ], 'Registrar', v => {
-          const kg = leerPeso(v.kg);
-          if (kg === null) return 'Escribe tu peso en kg, entre 20 y 400.';
-          if (cambiar(e => ponerPeso(e, v.fecha || hoy, kg))) toast('Peso guardado');
-        })),
+          : vacio('dormida', 'Tus entrenos terminados aparecerán aquí.')),
       seccionDinero(hoy),
+      plegado('datos', 'Tus datos', formPerfil('Guardar datos', true)),
+      plegado('peso', 'Registrar peso', formulario([
+        campo('kg', 'Registrar peso (kg)', { inputmode: 'decimal' }),
+        h('label', { for: 'c-fecha-peso' }, 'Fecha'), fechaPeso,
+      ], 'Registrar', v => {
+        const kg = leerPeso(v.kg);
+        if (kg === null) return 'Escribe tu peso en kg, entre 20 y 400.';
+        if (cambiar(e => ponerPeso(e, v.fecha || hoy, kg))) toast('Peso guardado');
+      })),
     ];
   }
 
@@ -1247,9 +1401,16 @@ export function crearGimnasio({
 
   function vista() {
     if (danado !== null) return vistaDanado();
-    if (enEntreno && gym.activa) return vistaEntreno();
-    if (resultado) return vistaResultado();
-    return { entrenar: vistaEntrenar, rangos: vistaRangos, biblioteca: vistaBiblioteca, perfil: vistaPerfil }[pantalla]();
+    const clave = enEntreno && gym.activa ? 'entreno' : resultado ? 'resultado' : pantalla;
+    const nodos = [{ entreno: vistaEntreno, resultado: vistaResultado, entrenar: vistaEntrenar, rangos: vistaRangos, biblioteca: vistaBiblioteca, perfil: vistaPerfil }[clave]()]
+      .flat(3).filter(Boolean);
+    recien = null;
+    if (clave !== ultimaPantalla) {
+      ultimaPantalla = clave;
+      // Los elementos fijos o pegados se quedan fuera: una transformación los movería.
+      for (const n of nodos) if (!n.matches('.descanso, .entreno-cabecera')) n.classList.add('sube');
+    }
+    return nodos;
   }
 
   function tarjetaInicio() {

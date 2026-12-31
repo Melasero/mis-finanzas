@@ -4,7 +4,7 @@ import { vacio } from './finanzas.js';
 import { GRUPOS, EQUIPOS, EJERCICIOS, PROGRAMAS } from './ejercicios.js';
 import { RANGOS, vacioGym, validarGym, ejercicio, carga, unRM, top, rango, marcas, rangos, siguienteSerie, volumen,
   crearSesion, sugerir, terminar, minutos, calendario, racha, constancia, volumenSemanal, generar,
-  costoPorEntreno } from './gym.js';
+  costoPorEntreno, semanaActual, resumenSemana, momento, marcaAnterior } from './gym.js';
 
 const base = () => {
   const e = vacioGym();
@@ -300,4 +300,75 @@ test('catálogo íntegro', () => {
       }
     }
   }
+});
+
+// casa-fuerte: lunes, miércoles y viernes, desde el lunes 2026-12-28 (la semana cruza de año)
+const planAnual = (...fechas) => Object.assign(base(), {
+  plan: { programa: 'casa-fuerte', inicio: '2026-12-28' },
+  sesiones: fechas.map(([f, rutina]) => sesion(f, [ej('flexion', [0, 10], [0, 10, false])], { origen: { programa: 'casa-fuerte', rutina } })),
+});
+
+test('semana actual y resumen cruzando 2026 → 2027', () => {
+  const e = planAnual(['2026-12-28', 0], ['2027-01-01', 1]);
+  const dias = semanaActual(e, '2027-01-01');
+  assert.deepEqual(dias.map(d => d.fecha.slice(5)), ['12-28', '12-29', '12-30', '12-31', '01-01', '01-02', '01-03']);
+  assert.deepEqual(dias.map(d => d.estado), ['hecho', 'descanso', 'descanso', 'descanso', 'hecho', 'descanso', 'descanso']);
+  assert.deepEqual(dias.map(d => d.hoy), [false, false, false, false, true, false, false]);
+  const r = resumenSemana(e, '2027-01-01');
+  assert.deepEqual([r.entrenos, r.series], [2, 2]);
+  assert.ok(Math.abs(r.volumen - 2 * 492.8) < 1e-6);
+  assert.equal(racha(e, '2027-01-04'), 1); // el lunes siguiente la racha sigue viva
+  assert.equal(resumenSemana(e, '2027-01-04').entrenos, 0);
+});
+
+test('semana actual: previsto solo de hoy en adelante, y sin plan', () => {
+  assert.deepEqual(semanaActual(planAnual(), '2026-12-30').map(d => d.estado),
+    ['descanso', 'descanso', 'previsto', 'descanso', 'previsto', 'descanso', 'descanso']);
+  assert.ok(semanaActual(base(), '2026-12-30').every(d => d.estado === 'descanso'));
+  assert.deepEqual(resumenSemana(base(), '2026-12-30'), { entrenos: 0, series: 0, volumen: 0 });
+});
+
+test('momento: qué decir en la portada', () => {
+  assert.equal(momento(base(), '2026-12-30'), 'nuevo');
+  assert.equal(momento(planAnual(), '2026-12-30'), 'toca');
+  assert.equal(momento(planAnual(), '2026-12-31'), 'descanso');
+  assert.equal(momento(planAnual(['2026-12-30', 0]), '2026-12-30'), 'hecho');
+  assert.equal(momento(planAnual(['2026-12-28', 0], ['2026-12-29', 1], ['2026-12-30', 2]), '2026-12-31'), 'completa');
+  assert.equal(momento(planAnual(), '2027-02-01'), 'terminado');
+  const libre = base();
+  libre.sesiones = [sesion('2026-12-22', [ej('flexion', [0, 10])])];
+  assert.equal(momento(libre, '2026-12-30'), 'racha');
+  assert.equal(momento(libre, '2027-01-11'), 'vuelta'); // racha cortada
+  assert.equal(racha(libre, '2027-01-11'), 0);
+});
+
+test('pesos decimales, ejercicios por tiempo y peso corporal', () => {
+  const e = base();
+  e.sesiones = [sesion('2026-12-30', [ej('press-banca', [52.5, 4]), ej('plancha', [2.5, 40]), ej('flexion', [0, 10])])];
+  const limpio = validarGym(JSON.parse(JSON.stringify({ ...e, pesos: [{ id: 'p', fecha: '2027-01-01', kg: 74.6 }], sesiones: e.sesiones.map(s => ({ ...s, id: 's' })) })));
+  assert.equal(limpio.pesos[0].kg, 74.6);
+  assert.equal(limpio.sesiones[0].ejercicios[0].series[0].kg, 52.5);
+  const r = resumenSemana(limpio, '2026-12-30');
+  assert.equal(r.series, 3);
+  assert.ok(Math.abs(r.volumen - (52.5 * 4 + 492.8)) < 1e-6); // la plancha no suma kilos
+});
+
+test('estado corrupto: se rechaza entero', () => {
+  const bueno = JSON.parse(JSON.stringify(vacioGym()));
+  for (const malo of [null, [], 'x', { ...bueno, version: 2 }, { ...bueno, sesiones: {} }, { ...bueno, perfil: null },
+    { ...bueno, pesos: [{ id: 'p', fecha: '2027-02-30', kg: 70 }] }, { ...bueno, plan: { programa: 'casa-fuerte', inicio: 'ayer' } }]) {
+    assert.throws(() => validarGym(malo), /Dato no válido/);
+  }
+  // un programa que ya no existe no rompe las pantallas
+  const otro = validarGym({ ...bueno, plan: { programa: 'borrado', inicio: '2026-12-28' } });
+  assert.equal(calendario(otro, '2026-12-30'), null);
+  assert.equal(momento(otro, '2026-12-30'), 'nuevo');
+});
+
+test('marcaAnterior: la mejor serie de la última vez, con decimales, y null sin historial', () => {
+  const e = vacioGym();
+  assert.equal(marcaAnterior(e, 'press-banca'), null);
+  const s = (fecha, kg) => ({ fecha, inicio: Date.parse(fecha), ejercicios: [{ ej: 'press-banca', series: [{ kg, n: 8, hecha: true }, { kg: kg + 2.5, n: 6, hecha: true }, { kg: 200, n: 1, hecha: false }] }] });
+  e.sesiones = [s('2026-12-28', 60), s('2027-01-04', 62.5)];
+  assert.deepEqual(marcaAnterior(e, 'press-banca'), { kg: 65, n: 6, hecha: true });
 });

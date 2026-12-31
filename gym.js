@@ -149,11 +149,20 @@ export function volumen(sesion) {
   return dosDecimales(total);
 }
 
+const ultimaVez = (estado, ejId) => enOrden(estado.sesiones).reverse()
+  .map(s => s.ejercicios.filter(x => x.ej === ejId).flatMap(hechas)).find(s => s.length);
+const mejorSerie = series => series.reduce((a, b) => (b.kg > a.kg || (b.kg === a.kg && b.n > a.n) ? b : a));
+
+// La mejor serie de la última vez que se hizo el ejercicio, o null.
+export function marcaAnterior(estado, ejId) {
+  const ultima = ultimaVez(estado, ejId);
+  return ultima ? mejorSerie(ultima) : null;
+}
+
 export function sugerir(estado, ejId, objetivo) {
-  const ultima = enOrden(estado.sesiones).reverse()
-    .map(s => s.ejercicios.filter(x => x.ej === ejId).flatMap(hechas)).find(s => s.length);
+  const ultima = ultimaVez(estado, ejId);
   if (!ultima) return { kg: 0, n: objetivo };
-  const { kg, n } = ultima.reduce((a, b) => (b.kg > a.kg || (b.kg === a.kg && b.n > a.n) ? b : a));
+  const { kg, n } = mejorSerie(ultima);
   if (!ultima.every(s => s.n >= objetivo)) return { kg, n };
   const ej = ejercicio(ejId);
   const minimo = Math.min(...ultima.map(s => s.n));
@@ -284,6 +293,38 @@ export function volumenSemanal(estado, hoy, semanas) {
     const suyas = estado.sesiones.filter(s => s.fecha >= lunes && s.fecha <= domingo);
     return { lunes, volumen: suyas.reduce((t, s) => t + volumen(s), 0) };
   });
+}
+
+// Los 7 días de la semana en curso. «previsto»: el plan lo pide y aún no llega o es hoy.
+export function semanaActual(estado, hoy) {
+  const plan = calendario(estado, hoy)?.semanas.flat() ?? [];
+  const lunes = lunesDe(hoy);
+  return Array.from({ length: 7 }, (_, i) => {
+    const fecha = sumarDias(lunes, i);
+    const hecho = estado.sesiones.some(s => s.fecha === fecha);
+    const previsto = fecha >= hoy && plan.some(d => d.fecha === fecha && d.estado !== 'hecho');
+    return { fecha, hoy: fecha === hoy, estado: hecho ? 'hecho' : previsto ? 'previsto' : 'descanso' };
+  });
+}
+
+export function resumenSemana(estado, hoy) {
+  const lunes = lunesDe(hoy);
+  const suyas = estado.sesiones.filter(s => s.fecha >= lunes && s.fecha <= hoy);
+  return {
+    entrenos: suyas.length,
+    series: suyas.reduce((t, s) => t + s.ejercicios.reduce((n, x) => n + hechas(x).length, 0), 0),
+    volumen: suyas.reduce((t, s) => t + volumen(s), 0),
+  };
+}
+
+// Qué le toca decir a la portada de Entrenar, de lo más concreto a lo más general.
+export function momento(estado, hoy) {
+  const cal = calendario(estado, hoy);
+  if (estado.sesiones.some(s => s.fecha === hoy)) return 'hecho';
+  if (!cal) return racha(estado, hoy) > 0 ? 'racha' : estado.sesiones.length ? 'vuelta' : 'nuevo';
+  if (cal.terminado) return 'terminado';
+  if (cal.semanas[cal.semana - 1].every(d => d.estado === 'hecho')) return 'completa';
+  return cal.semanas.flat().some(d => d.estado === 'hoy') ? 'toca' : 'descanso';
 }
 
 const OBJETIVOS = {
