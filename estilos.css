@@ -131,7 +131,7 @@ main.entra { animation: entra .22s ease-out; }
 .modulo > header { display: flex; justify-content: space-between; align-items: center; gap: 8px; min-height: 40px; margin-bottom: 6px; }
 .modulo > header h2 { margin: 0; }
 .modulo > header button { margin: -4px 0; min-height: 44px; flex: none; }
-.accesos { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin: 0 0 26px; }
+.accesos { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; margin: 0 0 26px; }
 .accesos button { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 4px 0; border: 0; background: none; font-size: .82rem; }
 .accesos .circulo { --c: var(--tinta); width: 58px; height: 58px; background: var(--boton); border: 1px solid #2c2c2c; }
 .aviso-copia { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 10px 12px; margin-bottom: 26px; border-radius: 20px; background: var(--mostaza-fondo); }
@@ -165,6 +165,11 @@ button.hormiga { display: flex; flex-wrap: wrap; align-items: center; gap: 12px;
 .vacio .circulo { width: 68px; height: 68px; }
 .vacio .circulo .icono { width: 32px; height: 32px; }
 .vacio .principal { margin-top: 8px; padding-inline: 24px; }
+
+/* importar */
+label.importado { display: flex; align-items: center; gap: 10px; min-height: 52px; margin: 0; padding: 6px 0; font-weight: 500; cursor: pointer; }
+.importado + select { margin-bottom: 10px; }
+.guardar-importados { position: sticky; bottom: calc(-16px - env(safe-area-inset-bottom)); margin-bottom: 0; padding: 8px 0 calc(16px + env(safe-area-inset-bottom)); background: #161718; }
 
 /* deudas */
 .deudas li + li { margin-top: 12px; }

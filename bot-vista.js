@@ -8,6 +8,7 @@ const ESPERA_GET = 15000, ESPERA_POST = 70000;
 const PRONTO = 4000, INTENTOS = 5; // mientras un bot responde «Cargando…»
 const CADA = 15000;
 const TOPE = 500_000; // caracteres; la respuesta real pesa unas decenas de miles
+const ALPACA = 'https://app.alpaca.markets/';
 
 // ---------- funciones puras ----------
 export function validarEnlace(texto) {
@@ -70,6 +71,7 @@ function validarBot(crudo) {
     avisos: lista(b.avisos, 30, cadena),
     actualizado: quiza(b.actualizado, numero),
     desactualizado: logico(b.desactualizado),
+    real: quiza(b.real, r => lista(r, 8, p => ({ texto: cadena(objeto(p).texto), hecho: logico(p.hecho) }))),
   };
 }
 
@@ -86,11 +88,20 @@ export function conservar(nuevos, viejos) {
   return { bots: nuevos.bots.map(b => (cargando(b) && viejos?.bots.find(v => v.id === b.id && v.error === null)) || b) };
 }
 
-// El de crecimiento va primero mientras opere en la cuenta de práctica.
+// El de crecimiento va primero cuando opera en Alpaca.
+const alFrente = b => b.id === 'crecimiento' && (b.modo === 'paper' || b.modo === 'live' || cargando(b));
 export const ordenarBots = bots => [...bots].sort((a, b) =>
-  Number(b.id === 'crecimiento' && (b.modo === 'paper' || cargando(b))) - Number(a.id === 'crecimiento' && (a.modo === 'paper' || cargando(a))));
+  Number(alFrente(b)) - Number(alFrente(a)));
 
-export function resumen(bots) {
+// Pasos para pasar a dinero real; el último es activarlo.
+export const camino = pasos => ({
+  hechos: pasos.filter(p => p.hecho).length,
+  listo: pasos.length > 1 && pasos.slice(0, -1).every(p => p.hecho),
+});
+
+// Con algún bot en dinero real solo se suma ese: nunca se mezcla con el ficticio.
+export function resumen(todos) {
+  const bots = todos.some(b => b.modo === 'live') ? todos.filter(b => b.modo === 'live') : todos;
   const con = bots.filter(b => b.cuenta?.datos);
   if (!con.length) return null;
   const capital = con.reduce((s, b) => s + b.cuenta.datos.capital, 0);
@@ -130,6 +141,8 @@ const TRAZOS = {
   seguir: 'M7 5l12 7-12 7z',
   mas: 'M12 5v14M5 12h14',
   flecha: 'M9 5l7 7-7 7',
+  ok: 'M5 12.500l5 5 9-10',
+  pendiente: 'M12 19a7 7 0 1 0 0-14 7 7 0 0 0 0 14z',
 };
 const NS = 'http://www.w3.org/2000/svg';
 function svg(clase, caja, d) {
@@ -418,8 +431,8 @@ export function crearBot({ h, $, abrirHoja, cerrarHoja, toast, formulario, campo
     };
 
     const explica = {
-      parar: [`${b.nombre} no comprará ni venderá nada hasta que lo reanudes.`, `Lo que tiene se queda. Su freno de seguridad tampoco actuará.${b.modo === 'live' ? ' Para reanudarlo tendrás que ir a tu PC.' : ''}`],
-      reanudar: [`${b.nombre} volverá a revisar y operar en su próximo turno.`, 'Si lo detuvo el freno de seguridad, esto lo libera.'],
+      parar: [`${b.nombre} no comprará ni venderá nada${b.modo === 'live' ? ' con tu dinero real' : ''} hasta que lo reanudes.`, 'Lo que tiene se queda. Su freno de seguridad tampoco actuará.'],
+      reanudar: [`${b.nombre} volverá a revisar y operar${b.modo === 'live' ? ' con dinero real' : ''} en su próximo turno.`, b.modo === 'live' ? 'Si el freno de seguridad espera tu revisión, tendrás que hacerlo desde tu PC.' : 'Si lo detuvo el freno de seguridad, esto lo libera.'],
       depositar: [`Se suma dinero a ${b.nombre}. Lo invertirá en sus próximas revisiones.`,
         b.modo === 'paper' ? 'Es dinero ficticio: sale de la reserva de su cuenta de práctica.' : 'Es dinero ficticio: no sale de tu bolsillo.'],
     }[accion];
@@ -453,6 +466,7 @@ export function crearBot({ h, $, abrirHoja, cerrarHoja, toast, formulario, campo
 
   const modulo = (titulo, ...hijos) => h('section', { class: 'bot-modulo' }, h('h2', {}, titulo), hijos);
   const filaBoton = (foco, alTocar, ...hijos) => h('button', { type: 'button', class: 'bot-fila', 'data-bot': foco, onclick: alTocar }, hijos);
+  const enlaceFuera = (href, atributos, ...hijos) => h('a', { href, target: '_blank', rel: 'noopener noreferrer', ...atributos }, hijos);
 
   // Por qué no se puede pedir o no llega respuesta, con el botón para volver a intentar.
   function estadoRed() {
@@ -473,12 +487,35 @@ export function crearBot({ h, $, abrirHoja, cerrarHoja, toast, formulario, campo
       type: 'button', class: clase, disabled: sinRed || apagado, 'data-bot': accion, onclick: () => hojaAccion(b, accion),
     }, icono(dibujo), rotulo);
     const real = b.modo === 'live';
-    const motivo = sinRed ? 'Para manejarlo, conéctate con tu PC.'
-      : real ? 'Con dinero real, desde aquí solo se puede parar.' : '';
     return h('div', { class: 'bot-manejo' },
-      botones(boton('depositar', 'mas', 'Depositar', 'principal', real),
-        parado ? boton('reanudar', 'seguir', 'Reanudar', '', real) : boton('parar', 'pausa', 'Parar')),
-      motivo && h('p', { class: 'suave' }, motivo));
+      botones(real ? enlaceFuera(ALPACA, { class: 'boton bot-depositar', 'data-bot': 'depositar' }, icono('mas'), 'Depositar en Alpaca')
+        : boton('depositar', 'mas', 'Depositar', 'principal'),
+      parado ? boton('reanudar', 'seguir', 'Reanudar', '') : boton('parar', 'pausa', 'Parar')),
+      sinRed && h('p', { class: 'suave' }, 'Para manejarlo, conéctate con tu PC.'),
+      real && h('p', { class: 'suave' }, 'El bot detecta tu depósito solo y lo invierte.'));
+  }
+
+  function caminoReal(bots) {
+    const conPasos = bots.filter(b => b.real?.length && b.modo !== 'live');
+    return conPasos.length > 0 && modulo('Camino a dinero real', conPasos.map(b => {
+      const { hechos, listo } = camino(b.real);
+      return [
+        h('p', { class: 'suave' }, bots.length > 1 && `${b.nombre} · `, `${hechos} de ${b.real.length}`),
+        h('ol', { class: 'bot-pasos' }, b.real.map(p => h('li', {},
+          h('span', { class: `bot-circulo ${p.hecho ? 'hecho' : ''}` }, icono(p.hecho ? 'ok' : 'pendiente')),
+          h('span', {}, dicho(p.texto), h('span', { class: 'solo-lector' }, p.hecho ? ' (hecho)' : ' (pendiente)'))))),
+        listo && h('p', {}, h('strong', {}, 'Todo listo. Cuando quieras, pídele a Claude que lo active.')),
+      ];
+    }), h('p', { class: 'suave' }, 'Con dinero real puedes perder: en crisis pasadas esta estrategia llegó a caer más de la mitad.'));
+  }
+
+  function misCuentas() {
+    const fila = (foco, url, nombre, detalle) => h('li', {}, enlaceFuera(url, { class: 'bot-fila', 'data-bot': foco },
+      h('span', {}, nombre, h('span', { class: 'suave' }, detalle)), icono('flecha')));
+    return modulo('Mis cuentas', h('ul', { class: 'bot-lista' },
+      fila('cuenta-alpaca', ALPACA, 'Alpaca', 'Depositar, retirar y ver tu cuenta'),
+      fila('cuenta-etoro', 'https://www.etoro.com/', 'eToro', 'Abrir tu cuenta'),
+      navigator.userAgent.includes('Android') && fila('cuenta-yape', 'intent://#Intent;package=com.bcp.innovacxion.yapeapp;end', 'Yape', 'Abrir la app')));
   }
 
   function posiciones(d) {
@@ -594,7 +631,7 @@ export function crearBot({ h, $, abrirHoja, cerrarHoja, toast, formulario, campo
       h('header', { class: `bot-portada ${tono}` },
         h('p', { class: 'etiqueta' }, r && r.total > 1 ? 'Capital de tus bots' : 'Capital de tu bot'),
         r ? [cifra(r.capital, 'bot-cifra'), variacion(r.ganancia, r.pct)] : h('p', { class: 'bot-cifra' }, '—'),
-        r?.real > 0 && h('p', { class: 'bot-chip real' }, r.real === r.total ? 'DINERO REAL' : 'INCLUYE DINERO REAL Y FICTICIO'),
+        r?.real > 0 && h('p', { class: 'bot-chip real' }, 'DINERO REAL'),
         r?.sin.length > 0 && h('p', { class: 'suave' }, `Sin contar: ${r.sin.join(', ')}.`),
         h('p', { class: 'bot-cuando suave' }, cuando),
         estadoRed()),
@@ -603,6 +640,7 @@ export function crearBot({ h, $, abrirHoja, cerrarHoja, toast, formulario, campo
         onclick: () => { elegido = b.id; repintar(); pintado = huella(); $(`[data-bot="elegir-${b.id}"]`)?.focus({ preventScroll: true }); },
       }, h('span', { class: `bot-punto ${enLinea === false ? 'gris' : estadoDe(b)[0]}`, 'aria-hidden': 'true' }), b.nombre))),
       h('div', { class: sinRed && enLinea === false ? 'bot-detalle viejo' : 'bot-detalle' }, detalle(actual, sinRed)),
+      caminoReal(bots),
       enlaceConexion,
     ];
   }
@@ -611,7 +649,7 @@ export function crearBot({ h, $, abrirHoja, cerrarHoja, toast, formulario, campo
     const clase = entrando ? 'bot entra' : 'bot';
     entrando = false;
     pintado = huella();
-    return [h('div', { class: clase }, conexion ? conectado() : sinConectar())];
+    return [h('div', { class: clase }, conexion ? conectado() : sinConectar(), misCuentas())];
   }
 
   function mosaico() {
@@ -621,7 +659,7 @@ export function crearBot({ h, $, abrirHoja, cerrarHoja, toast, formulario, campo
     alDia();
     const [tono, rotulo] = !conexion ? ['gris', 'Sin conectar'] : enLinea === false ? ['gris', 'Sin conexión']
       : !bots ? ['gris', 'Sin datos'] : bots.map(estadoDe).find(e => e[0] !== 'bien') ?? ESTADOS.trabajando;
-    const curvaDe = bots?.find(b => b.evolucion?.length > 1);
+    const curvaDe = bots?.find(b => b.evolucion?.length > 1 && (b.modo === 'live' || !bots.some(x => x.modo === 'live')));
     return h('button', { type: 'button', class: 'bot-mosaico', 'data-bot': 'mosaico', onclick: () => mostrar('bot') },
       h('span', { class: 'bot-mosaico-nombre' }, h('span', { class: `bot-punto ${tono}`, 'aria-hidden': 'true' }), 'Tu bot'),
       !conexion ? [h('strong', {}, 'Conecta tu bot'), h('span', { class: 'suave' }, 'Míralo desde aquí')]

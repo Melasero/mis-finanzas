@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { validarEnlace, validarRespuesta, conservar, resumen, ordenarBots, hace, tapar } from './bot-vista.js';
+import { validarEnlace, validarRespuesta, conservar, resumen, ordenarBots, hace, tapar, camino } from './bot-vista.js';
 
 const TOKEN = 'token_inventado-de_prueba_123456';
 
@@ -52,9 +52,16 @@ test('suma los bots sin contar el que falla', () => {
   assert.equal(resumen([bots[1]]), null);
 });
 
-test('el de crecimiento va primero solo en la cuenta de práctica', () => {
+test('el dinero real nunca se suma con el ficticio', () => {
+  const de = (id, modo, capital) => ({ id, nombre: id, modo, cuenta: { datos: { capital, ganancia: 0 } } });
+  assert.equal(resumen([de('a', 'simulado', 500), de('b', 'live', 120)]).capital, 120);
+  assert.equal(resumen([de('a', 'simulado', 500), { ...de('b', 'live', 0), cuenta: null }]), null);
+});
+
+test('el de crecimiento va primero cuando opera en Alpaca', () => {
   const de = modo => ordenarBots([{ id: 'actual' }, { id: 'crecimiento', modo }])[0].id;
   assert.equal(de('paper'), 'crecimiento');
+  assert.equal(de('live'), 'crecimiento');
   assert.equal(de('simulado'), 'actual');
 });
 
@@ -79,4 +86,18 @@ test('mientras un bot carga se queda lo que ya había de él', () => {
   assert.equal(conservar(nuevos, null).bots[1].error, 'Cargando…');
   assert.equal(ordenarBots(nuevos.bots)[0].id, 'crecimiento');
   assert.deepEqual(resumen(nuevos.bots).sin, []);
+});
+
+test('los pasos a dinero real se validan y se cuentan', () => {
+  const de = real => validarRespuesta({ bots: [bot(real === undefined ? {} : { real })] }).bots[0].real;
+  const paso = (hecho, texto = 'Paso') => ({ texto, hecho });
+  assert.deepEqual(de([{ ...paso(true), extra: 1 }, paso(false)]), [paso(true), paso(false)]);
+  assert.equal(de(undefined), null);
+  assert.equal(de(null), null);
+  for (const real of ['x', {}, [null], [{ texto: 'a' }], [paso('si')], [paso(true, 7)], Array(9).fill(paso(true))]) {
+    assert.throws(() => de(real), JSON.stringify(real));
+  }
+  assert.deepEqual(camino([paso(true), paso(false), paso(false)]), { hechos: 1, listo: false });
+  assert.deepEqual(camino([paso(true), paso(true), paso(false)]), { hechos: 2, listo: true });
+  assert.equal(camino([paso(false)]).listo, false);
 });

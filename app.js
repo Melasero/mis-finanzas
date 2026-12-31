@@ -3,6 +3,7 @@ import {
   parsearMonto, saldoMeta, diasEntre, sumarDias, cuadreVigente, repartoCuota, soloMinimos,
   dineroExtra, frecuentes, gastoPorDia, gastoPorCategoria, ritmo,
 } from './finanzas.js';
+import { leerArchivo, interpretar } from './importar.js';
 import { icono } from './iconos.js';
 import { curva, anillo, barras } from './graficas.js';
 import { crearBot } from './bot-vista.js';
@@ -323,6 +324,111 @@ function porDia(movs) {
   ]);
 }
 
+// ---------- importar de Yape o banco ----------
+const VISIBLES = 200;
+
+function hojaImportar() {
+  const error = h('p', { class: 'error', role: 'alert' });
+  const archivo = h('input', {
+    id: 'c-reporte', type: 'file', accept: '.xlsx,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv,text/comma-separated-values',
+    onchange: async () => {
+      const elegido = archivo.files[0];
+      archivo.value = '';
+      if (!elegido) return;
+      error.textContent = 'Leyendo…';
+      try {
+        const leido = interpretar(await leerArchivo(elegido), estado.movimientos);
+        if (hoja.open && archivo.isConnected) vistaPrevia(leido); // si cerraste la hoja, no la reabro
+      } catch (e) {
+        error.textContent = e.message;
+      }
+    },
+  });
+  abrirHoja('Importar de Yape o banco',
+    h('p', {}, 'En Yape: entra a tus movimientos, toca el icono de correo y envíatelos. Descarga el Excel y elígelo aquí.'),
+    h('p', { class: 'suave' }, 'Si tu Yape se ve distinto, busca “movimientos” o “reporte”. También sirve el Excel o CSV de tu banco. El archivo no sale de tu celular.'),
+    h('label', { for: 'c-reporte' }, 'Tu reporte (.xlsx o .csv)'), archivo, error);
+}
+
+function vistaPrevia({ movimientos, omitidas }) {
+  const guardados = new Set(estado.movimientos.map(m => m.id));
+  // Cada movimiento anotado a mano explica como mucho uno del reporte.
+  const aMano = new Map();
+  const clave = m => `${m.fecha}|${m.monto}|${m.tipo}`;
+  for (const m of estado.movimientos) if (!m.id.startsWith('imp-')) aMano.set(clave(m), (aMano.get(clave(m)) ?? 0) + 1);
+  const items = movimientos.filter(m => !guardados.has(m.id))
+    .sort((a, b) => b.fecha.localeCompare(a.fecha) || b.creado - a.creado)
+    .map(mov => {
+      const quizas = aMano.get(clave(mov)) > 0;
+      if (quizas) aMano.set(clave(mov), aMano.get(clave(mov)) - 1);
+      return { mov, quizas, marcado: mov.tipo === 'gasto' && !quizas, casilla: null };
+    });
+
+  const guardar = h('button', { type: 'button', class: 'principal' });
+  const contar = () => {
+    const n = items.filter(x => x.marcado).length;
+    guardar.textContent = `Guardar ${plural(n, 'movimiento', 'movimientos')}`;
+    guardar.disabled = !n;
+  };
+  guardar.addEventListener('click', () => {
+    const elegidos = items.filter(x => x.marcado).map(x => x.mov).reverse(); // del más antiguo al más nuevo
+    const ids = new Set();
+    if (!cambiar(e => {
+      const ya = new Set(e.movimientos.map(m => m.id));
+      for (const m of elegidos) if (!ya.has(m.id)) { e.movimientos.push(m); ids.add(m.id); }
+    })) return;
+    cerrarHoja();
+    toast(`Guardados ${ids.size}`, () => cambiar(e => { e.movimientos = e.movimientos.filter(m => !ids.has(m.id)); }));
+  });
+
+  const renglon = x => {
+    const { mov } = x;
+    const gasto = mov.tipo === 'gasto';
+    x.casilla = h('input', { type: 'checkbox', checked: x.marcado, onchange: () => { x.marcado = x.casilla.checked; contar(); } });
+    const elegir = gasto && h('select', {
+      'aria-label': `Categoría de ${mov.nota || 'este gasto'}`, value: CATEGORIAS[mov.categoria] ? mov.categoria : 'otros',
+      onchange: () => { mov.categoria = elegir.value; mov.hormiga = CATEGORIAS[elegir.value][2]; },
+    }, Object.entries(CATEGORIAS).map(([k, [, nombre]]) => h('option', { value: k }, nombre)));
+    return h('li', {},
+      h('label', { class: 'importado' }, x.casilla,
+        h('span', { class: 'detalle' }, mov.nota || (gasto ? 'Gasto' : 'Ingreso'),
+          h('span', { class: 'suave' }, verFecha(mov.fecha) + (x.quizas ? ' · quizá ya lo anotaste' : ''))),
+        h('span', { class: gasto ? 'valor' : 'valor bien' }, (gasto ? '− ' : '+ ') + soles(mov.monto))),
+      elegir);
+  };
+
+  const gastos = items.filter(x => x.mov.tipo === 'gasto');
+  const ingresos = items.length - gastos.length;
+  const repetidos = movimientos.length - items.length;
+  const motivos = new Map();
+  for (const o of omitidas) motivos.set(o.motivo, [...motivos.get(o.motivo) ?? [], o.fila]);
+  const todos = ingresos > 0 && h('input', {
+    type: 'checkbox',
+    onchange: () => {
+      for (const x of items) if (x.mov.tipo === 'ingreso' && !x.quizas) {
+        x.marcado = todos.checked;
+        if (x.casilla) x.casilla.checked = x.marcado;
+      }
+      contar();
+    },
+  });
+  contar();
+  abrirHoja('Revisa antes de guardar',
+    h('p', {}, h('strong', {}, items.length
+      ? `${plural(gastos.length, 'gasto', 'gastos')} por ${soles(gastos.reduce((t, x) => t + x.mov.monto, 0))} · ${plural(ingresos, 'ingreso', 'ingresos')}`
+      : 'No hay movimientos nuevos.')),
+    repetidos > 0 && h('p', { class: 'suave' }, `${plural(repetidos, 'ya estaba guardado', 'ya estaban guardados')}.`),
+    omitidas.length > 0 && h('div', { class: 'suave' },
+      h('p', {}, `${plural(omitidas.length, 'fila no se pudo leer', 'filas no se pudieron leer')}:`),
+      [...motivos].map(([motivo, filas]) => h('p', {}, `${motivo}: ${filas.length === 1 ? 'fila' : 'filas'} ${filas.slice(0, 5).join(', ')}${filas.length > 5 ? '…' : ''}`))),
+    gastos.length > 0 && h('p', { class: 'suave' }, 'Si pagas gastos fijos o deudas por Yape, desmárcalos para no contarlos dos veces.'),
+    todos && [h('label', { class: 'opcion' }, todos, 'Incluir ingresos'),
+      h('p', { class: 'suave' }, 'No marques tu sueldo: ya está en Ajustes.')],
+    h('ul', { class: 'lista' }, items.slice(0, VISIBLES).map(renglon)),
+    items.length > VISIBLES && h('p', { class: 'suave' }, `Se muestran los ${VISIBLES} más recientes. Los otros ${items.length - VISIBLES} no se ven, pero se guardan igual si son gastos nuevos (o ingresos, si los incluyes).`),
+    items.length > 0 && h('div', { class: 'botones guardar-importados' }, guardar));
+}
+
 // ---------- inicio ----------
 function hojaMes(d) {
   abrirHoja('Cómo va tu mes',
@@ -375,7 +481,7 @@ function accesos() {
   const aportar = () => elegir('¿A qué meta?', estado.metas.map(m => ({ x: m, ic: 'objetivo', titulo: m.nombre, valor: soles(saldoMeta(estado, m.id)) })), m => hojaAporte(m, 1), 'ahorro');
   return h('div', { class: 'accesos', role: 'group', 'aria-label': 'Accesos rápidos' }, [
     ['Gasto', 'sale', () => hojaMovimiento()], ['Ingreso', 'entra', () => hojaMovimiento(null, null, 'ingreso')],
-    ['Pagar', 'billete', pagar], ['Aportar', 'hucha', aportar],
+    ['Pagar', 'billete', pagar], ['Aportar', 'hucha', aportar], ['Importar', 'recibo', hojaImportar],
   ].map(([rotulo, ic, alTocar]) => h('button', { type: 'button', onclick: alTocar }, punto(ic), rotulo)));
 }
 
@@ -938,6 +1044,8 @@ function vistaAjustes() {
       fila({ ic: 'recibo', titulo: 'Gastos fijos', sub: plural(estado.gastosFijos.length, 'gasto', 'gastos'), valor: soles(fijos), alTocar: () => abrirHoja('Gastos fijos', seccionFijos()) }),
       filaReserva(),
       fila({ ic: 'billete', titulo: 'Ajustar con mi dinero real', sub: 'Si las cuentas no cuadran', alTocar: hojaCuadre })),
+    grupo('Traer mis gastos',
+      fila({ ic: 'recibo', titulo: 'Importar de Yape o banco', sub: 'Desde el Excel que te llega al correo', alTocar: hojaImportar })),
     grupo('Seguridad y privacidad',
       fila({ ic: ocultar ? 'ojoCerrado' : 'ojo', titulo: 'Ocultar montos', valor: ocultar ? 'Sí' : 'No', alTocar: alternarOjo, atributos: { 'aria-pressed': String(ocultar) } }),
       fila({ ic: 'candado', titulo: 'Tus datos', sub: 'Todo se queda en este celular' })),
@@ -1087,6 +1195,11 @@ if (history.state?.entreno && !danado) gym.abrirEntreno();
 if (new URLSearchParams(location.search).has('entrenar')) {
   history.replaceState(null, '', location.pathname);
   if (!danado) gym.entrar();
+}
+// Acceso directo "Bot" del icono.
+if (new URLSearchParams(location.search).has('bot')) {
+  history.replaceState(null, '', location.pathname);
+  if (!danado) mostrar('bot');
 }
 // Acceso directo "Anotar gasto" del icono.
 if (new URLSearchParams(location.search).has('anotar')) {

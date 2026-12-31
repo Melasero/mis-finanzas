@@ -47,6 +47,7 @@
 .bot-manejo button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 52px; border-radius: 999px; }
 .bot-manejo p { text-align: center; font-size: .82rem; }
 .bot-manejo button:disabled { background: var(--chip); border-color: var(--chip); color: var(--suave); }
+.bot-depositar { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 52px; border-radius: 999px; background: var(--tinta); border-color: var(--tinta); color: #000; text-decoration: none; }
 
 .bot-modulo { margin: 0 0 22px; }
 .bot-modulo h2 { margin-bottom: 4px; }
@@ -65,6 +66,7 @@
 .bot-fila { display: flex; justify-content: space-between; align-items: center; gap: 12px; width: 100%; min-height: 56px; padding: 8px 0; border: 0; border-radius: 0; background: none; text-align: left; font-weight: 500; }
 .bot-fila > span:first-of-type { min-width: 0; }
 .bot-fila span > .suave { display: block; font-size: .8rem; }
+a.bot-fila { color: inherit; text-decoration: none; }
 .bot-cambio { flex: none; font-weight: 600; font-variant-numeric: tabular-nums; }
 .bot .bot-avisos { margin-bottom: 18px; }
 .bot-avisos .bot-fila { justify-content: flex-start; padding: 8px 14px; margin-bottom: 6px; border-radius: 18px; background: var(--mostaza-fondo); font-size: .88rem; }
@@ -84,6 +86,7 @@
 .bot-pasos li { display: flex; align-items: center; gap: 14px; padding: 12px 0; }
 .bot-pasos li > span:last-child { min-width: 0; }
 .bot-pasos strong, .bot-pasos .suave { display: block; }
+.bot-circulo.hecho { background: rgb(62 207 142 / .16); color: var(--bien); }
 .bot-pegar { margin-top: 10px; }
 .bot-conexion { display: block; margin: 8px auto 0; }
 
