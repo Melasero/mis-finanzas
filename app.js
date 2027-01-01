@@ -1036,7 +1036,7 @@ const campoRestaurar = () => [
 function borrarTodo() {
   // Desde la pantalla de datos dañados solo se borra finanzas: el gimnasio está sano.
   const todo = !danado;
-  if (!confirm(todo ? '¿Borrar TODOS tus datos de este celular, finanzas y gimnasio? No se puede deshacer.'
+  if (!confirm(todo ? '¿Borrar TODOS tus datos de este celular: finanzas, gimnasio y juego, y desconectar los bots? No se puede deshacer.'
     : '¿Borrar tus finanzas y empezar de cero? El gimnasio se queda. No se puede deshacer.')) return;
   localStorage.removeItem(CLAVE);
   if (todo) {
