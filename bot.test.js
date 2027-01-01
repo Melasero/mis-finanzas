@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { validarEnlace, validarRespuesta, conservar, resumen, ordenarBots, hace, tapar, camino, gestoBot, validarNoticias, validarNube, validarLlave, elegirFuentes } from './bot-vista.js';
+import { validarEnlace, validarRespuesta, conservar, resumen, ordenarBots, hace, tapar, camino, gestoBot, validarNoticias, validarNube, validarLlave, elegirFuentes, listoParaOperar } from './bot-vista.js';
 
 const TOKEN = 'token_inventado-de_prueba_123456';
 
@@ -229,4 +229,26 @@ test('cripto, laboratorio y cambio salen de la nube y si no del panel; la discip
   assert.equal(elegirFuentes(panel, { disciplina: { dias: 0 } }).disciplina.dias, 0);
   assert.deepEqual(elegirFuentes(null, nube), { cripto: r.cripto, laboratorio: null, cambio: null, deposito: null, disciplina: { dias: 9 } });
   assert.deepEqual(elegirFuentes(undefined, undefined), { cripto: null, laboratorio: null, cambio: null, deposito: null, disciplina: null });
+});
+
+test('¿Listo para operar?: panel viejo sin tarjeta, y solo dice «Listo» con todo bien y conectado', () => {
+  const comprobaciones = ['cuenta', 'precios', 'revision', 'freno'].map(id => ({ id, ok: true, texto: id }));
+  const de = (cambios, extra) => validarRespuesta({ bots: [bot({ comprobaciones, ...cambios })], ...extra });
+  const viejo = validarRespuesta({ bots: [bot()] });
+  assert.equal(viejo.bots[0].comprobaciones, null);
+  assert.equal(viejo.telegram, null);
+  assert.equal(listoParaOperar(viejo.bots[0], { enLinea: true, momento: 0, telegram: null }), null);
+  assert.equal(de({ comprobaciones: 'x' }).bots[0].comprobaciones, null);
+  const red = { enLinea: true, momento: 1000, cargandoAlguno: false, telegram: true };
+  const ver = (cambios = {}, deRed = {}) => listoParaOperar(de(cambios).bots[0], { ...red, ...deRed }, 2000);
+  assert.equal(ver().titulo, 'Listo para operar');
+  assert.equal(ver({}, { enLinea: null }).titulo, 'Comprobando…');
+  assert.equal(ver({}, { momento: -200_000 }).titulo, 'Comprobando…');
+  assert.deepEqual(ver({}, { enLinea: false }).fallos.map(f => f.id), ['panel']);
+  assert.deepEqual(ver({}, { telegram: false }).fallos.map(f => f.texto), ['Sin avisos por Telegram']);
+  assert.deepEqual(ver({ desactualizado: true }).fallos.map(f => f.id), ['panel']);
+  const con = ok => ({ comprobaciones: [{ id: 'revision', ok, texto: 'r' }] });
+  assert.equal(ver(con(null)).titulo, 'Comprobando…');
+  assert.equal(ver(con(false)).titulo, 'Revisa esto antes de operar');
+  assert.equal(de({}, { telegram: false }).telegram, false);
 });

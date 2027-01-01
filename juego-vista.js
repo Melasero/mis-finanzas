@@ -78,6 +78,12 @@ export function crearJuego({ h, $, abrirHoja, cerrarHoja, toast, chica, visible 
     juego = leer();
     if (!juego && !roto) empezar();
   }
+  // «Borrar todo»: fuera la partida guardada y la de la memoria; queda una nueva, como al estrenar la app.
+  function borrar() {
+    try { localStorage.removeItem(CLAVE); } catch { /* sin memoria no hay nada que borrar */ }
+    juego = null;
+    cargar();
+  }
 
   const fresco = () => Date.now() - momento <= VIEJO && Boolean(precios[moneda]);
 
@@ -578,5 +584,5 @@ export function crearJuego({ h, $, abrirHoja, cerrarHoja, toast, chica, visible 
     return raiz;
   }
 
-  return { vista, cargar };
+  return { vista, cargar, borrar };
 }

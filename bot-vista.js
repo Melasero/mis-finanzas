@@ -15,7 +15,7 @@ const CADA_NUBE = 300_000, CADA_ORDEN = 10_000, TOPE_ORDEN = 180_000, VIEJO = 86
 const FALLOS_NUBE = {
   401: 'La llave venció o está mal copiada.',
   403: 'La llave no tiene permiso para mis-bots (o GitHub pide esperar un rato).',
-  404: 'La llave no tiene permiso para mis-bots.',
+  404: 'La nube aún no ha publicado datos, o la llave no ve mis-bots.',
 };
 const textoNube = e => FALLOS_NUBE[e?.message] ?? (e?.message === 'respuesta rara' || e instanceof SyntaxError
   ? 'No entiendo lo que dejó la nube.' : 'No pude llegar a la nube. ¿Tienes internet?');
@@ -91,6 +91,7 @@ function validarBot(crudo) {
     actualizado: quiza(b.actualizado, numero),
     desactualizado: logico(b.desactualizado),
     real: quiza(b.real, r => lista(r, 8, p => ({ texto: cadena(objeto(p).texto), hecho: logico(p.hecho) }))),
+    comprobaciones: opcional(b.comprobaciones, c => lista(c, 8, x => ({ id: cadena(objeto(x).id), ok: quiza(x.ok, logico), texto: cadena(x.texto) }))),
   };
 }
 
@@ -182,6 +183,7 @@ export function validarRespuesta(crudo) {
     laboratorio: opcional(crudo.laboratorio, validarLaboratorio),
     disciplina: opcional(crudo.disciplina, validarDisciplina),
     cambio: opcional(crudo.cambio, validarCambio),
+    telegram: opcional(crudo.telegram, logico),
     deposito: opcional(crudo.deposito, d => ({
       usd: positivo(objeto(d).usd), dia: Number.isInteger(d.dia) && d.dia >= 1 && d.dia <= 31 ? d.dia : mal(),
     })),
@@ -223,6 +225,26 @@ export function conservar(nuevos, viejos) {
 const alFrente = b => b.id === 'crecimiento' && (b.modo === 'paper' || b.modo === 'live' || cargando(b));
 export const ordenarBots = bots => [...bots].sort((a, b) =>
   Number(alFrente(b)) - Number(alFrente(a)));
+
+// ¿Se puede confiar en el bot ahora? Junta lo que mira el panel con lo que solo sabe el celular.
+// null con un panel viejo: no hay tarjeta. Sin conexión nunca dice «Listo».
+export function listoParaOperar(b, { enLinea, momento, cargandoAlguno, telegram }, ahora = Date.now()) {
+  if (!b.comprobaciones?.length) return null;
+  const items = [...b.comprobaciones];
+  if (telegram !== null && telegram !== undefined) {
+    items.push({ id: 'telegram', ok: telegram, texto: telegram ? 'Te aviso por Telegram' : 'Sin avisos por Telegram' });
+  }
+  const atrasado = b.desactualizado && b.comprobaciones.every(c => c.id !== 'precios' || c.ok !== false);
+  const [ok, texto] = enLinea === false ? [false, `Sin conexión con tu PC: datos de ${hace(momento, ahora)}`]
+    : atrasado ? [false, 'Los datos de este bot están atrasados']
+      : enLinea !== true || cargandoAlguno || ahora - momento > 120_000 ? [null, 'Esperando datos nuevos de tu PC']
+        : [true, 'Los datos de tu PC son recientes'];
+  items.push({ id: 'panel', ok, texto });
+  const fallos = items.filter(i => i.ok === false);
+  const [tono, titulo] = fallos.length ? ['falla', 'Revisa esto antes de operar']
+    : items.some(i => i.ok === null) ? ['espera', 'Comprobando…'] : ['bien', 'Listo para operar'];
+  return { tono, titulo, items, fallos };
+}
 
 // Pasos para pasar a dinero real; el último es activarlo.
 export const camino = pasos => ({
@@ -997,6 +1019,19 @@ export function crearBot({ h, $, abrirHoja, cerrarHoja, toast, formulario, campo
       h('p', { class: 'suave bot-nota' }, 'Solo informativas: el bot no compra por noticias.'));
   }
 
+  const MARCAS = { true: ['ok', 'hecho', 'bien'], false: ['alerta', 'falla', 'falla'], null: ['reloj', '', 'sin saber todavía'] };
+  function tarjetaListo(r) {
+    const abrir = () => hojaTexto(r.titulo, h('div', { class: 'bot' }, h('ul', { class: 'bot-pasos' }, r.items.map(i => {
+      const [dibujo, clase, dicha] = MARCAS[i.ok];
+      return h('li', {}, h('span', { class: `bot-circulo ${clase}` }, icono(dibujo)),
+        h('span', {}, dicho(i.texto), h('span', { class: 'solo-lector' }, ` (${dicha})`)));
+    }))));
+    const dibujo = { bien: 'ok', falla: 'alerta', espera: 'reloj' }[r.tono];
+    return h('div', { class: `bot-listo ${r.tono}` }, filaBoton('listo', abrir, icono(dibujo),
+      h('span', {}, h('strong', {}, r.titulo), r.fallos.map(f => h('span', { class: 'bot-falta' }, dicho(f.texto)))),
+      icono('flecha')));
+  }
+
   function detalle(b, sinRed) {
     if (cargando(b)) {
       return h('div', { class: 'bot-esqueleto', role: 'status' }, h('p', { class: 'suave' }, `Cargando ${b.nombre}…`), h('span', {}), h('span', {}), h('span', {}));
@@ -1010,7 +1045,13 @@ export function crearBot({ h, $, abrirHoja, cerrarHoja, toast, formulario, campo
     const chip = (texto, clase) => h('li', { class: `bot-chip ${clase ?? ''}` }, texto);
     const inicio = b.evolucion[0]?.[1], fin = b.evolucion.at(-1)?.[1];
     const sinCompras = d && !d.posiciones.length;
-    const avisos = [...b.avisos, b.cuenta.error].filter(Boolean);
+    const listo = listoParaOperar(b, {
+      // sin permiso de red local no se piden datos: es como no tener conexión
+      enLinea: permiso === 'denied' || (permiso === 'prompt' && enLinea !== true) ? false : enLinea, momento: conexion.momento,
+      cargandoAlguno: atrasados, telegram: conexion.ultimo.telegram,
+    });
+    // lo que ya dice la tarjeta no se repite en los avisos
+    const avisos = [...b.avisos, b.cuenta.error].filter(a => a && !listo?.fallos.some(f => f.texto === a));
     return [
       h('ul', { class: 'bot-chips', 'aria-label': 'Estado' },
         chip(rotulo, `punto ${tono}`),
@@ -1018,6 +1059,7 @@ export function crearBot({ h, $, abrirHoja, cerrarHoja, toast, formulario, campo
         b.mercado_abierto !== null && chip(b.mercado_abierto ? 'Mercado abierto' : 'Mercado cerrado')),
       b.proxima_revision && h('p', { class: 'bot-proxima suave' }, icono('reloj'),
         h('span', {}, dicho(b.proxima_revision.replace(' (lunes a viernes)', '')))),
+      listo && tarjetaListo(listo),
       manejo(b, sinRed),
       avisos.length > 0 && h('ul', { class: 'bot-avisos' }, avisos.map((a, i) => h('li', {},
         filaBoton(`aviso-${i}`, () => hojaTexto('Aviso', h('p', {}, dicho(a))), icono('alerta'), h('span', { class: 'bot-dos' }, dicho(a)))))),

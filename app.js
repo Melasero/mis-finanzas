@@ -1042,6 +1042,7 @@ function borrarTodo() {
   if (todo) {
     gym.borrar();
     bot.borrar();
+    juego.borrar();
   }
   estado = vacio();
   danado = null;
