@@ -1,4 +1,4 @@
-// Los bots de la PC se leen y manejan por la red de la casa; los de la nube, por GitHub. Son independientes.
+// Los bots de la PC se leen y manejan por la red de la casa; los de la nube, por GitHub. De cada bot manda la nube.
 // Nada de lo que llega se pinta sin validar.
 import { curva } from './graficas.js';
 import { parsearMonto } from './finanzas.js';
@@ -153,6 +153,15 @@ const opcional = (v, f) => { try { return quiza(v, f); } catch { return null; } 
 
 const validarDisciplina = d => ({ dias: entero(objeto(d).dias), desde: cadena(d.desde), motivo: cadena(d.motivo) });
 const validarCambio = c => ({ usdpen: positivo(objeto(c).usdpen) });
+const validarDeposito = d => ({ usd: positivo(objeto(d).usd), dia: Number.isInteger(d.dia) && d.dia >= 1 && d.dia <= 31 ? d.dia : mal() });
+const validarBots = v => {
+  const bots = lista(v, 2, validarBot);
+  return new Set(bots.map(b => b.id)).size === bots.length ? bots : mal();
+};
+const validarOrden = o => ({
+  bot: uno(['cripto', 'actual', 'crecimiento'])(objeto(o).bot), accion: uno(['parar', 'reanudar', 'depositar'])(o.accion),
+  ok: logico(o.ok), mensaje: cadena(o.mensaje), hora: positivo(o.hora),
+});
 
 // datos.json, lo que deja la nube tras cada revisión.
 export function validarNube(crudo) {
@@ -162,6 +171,10 @@ export function validarNube(crudo) {
     laboratorio: opcional(n.laboratorio, validarLaboratorio),
     cambio: opcional(n.cambio, validarCambio),
     disciplina: opcional(n.disciplina, validarDisciplina),
+    bots: opcional(n.bots, validarBots) ?? [],
+    deposito: opcional(n.deposito, validarDeposito),
+    telegram: opcional(n.telegram, logico),
+    orden: opcional(n.orden, validarOrden),
   };
 }
 
@@ -170,24 +183,27 @@ export function elegirFuentes(panel, nube) {
   const de = k => (nube?.[k] ? { fuente: 'nube', dato: nube[k] } : panel?.[k] ? { fuente: 'panel', dato: panel[k] } : null);
   return {
     cripto: de('cripto'), laboratorio: de('laboratorio'),
+    // cada bot por separado: uno puede estar ya en la nube y el otro todavía en la PC
+    bots: ['actual', 'crecimiento'].flatMap(id => {
+      const enNube = nube?.bots?.find(b => b.id === id), dato = enNube ?? panel?.bots?.find(b => b.id === id);
+      return dato ? [{ fuente: enNube ? 'nube' : 'panel', dato }] : [];
+    }),
     cambio: nube?.cambio ?? panel?.cambio ?? null,
-    deposito: panel?.deposito ?? null,
+    deposito: nube?.deposito ?? panel?.deposito ?? null,
     disciplina: [panel?.disciplina, nube?.disciplina].filter(Boolean).sort((a, b) => a.dias - b.dias)[0] ?? null,
   };
 }
 
 export function validarRespuesta(crudo) {
-  const bots = lista(objeto(crudo).bots, 2, validarBot);
-  if (!bots.length || new Set(bots.map(b => b.id)).size !== bots.length) mal();
+  const bots = validarBots(objeto(crudo).bots);
+  if (!bots.length) mal();
   return {
     bots, cripto: validarCripto(crudo.cripto),
     laboratorio: opcional(crudo.laboratorio, validarLaboratorio),
     disciplina: opcional(crudo.disciplina, validarDisciplina),
     cambio: opcional(crudo.cambio, validarCambio),
     telegram: opcional(crudo.telegram, logico),
-    deposito: opcional(crudo.deposito, d => ({
-      usd: positivo(objeto(d).usd), dia: Number.isInteger(d.dia) && d.dia >= 1 && d.dia <= 31 ? d.dia : mal(),
-    })),
+    deposito: opcional(crudo.deposito, validarDeposito),
   };
 }
 
@@ -229,21 +245,24 @@ export const ordenarBots = bots => [...bots].sort((a, b) =>
 
 // ¿Se puede confiar en el bot ahora? Junta lo que mira el panel con lo que solo sabe el celular.
 // null con un panel viejo: no hay tarjeta. Sin conexión nunca dice «Listo».
-export function listoParaOperar(b, { enLinea, momento, cargandoAlguno, telegram }, ahora = Date.now()) {
+// Con `nube`, momento es cuándo revisó la nube: no se espera a la PC.
+export function listoParaOperar(b, { nube, enLinea, momento, cargandoAlguno, telegram }, ahora = Date.now()) {
   if (!b.comprobaciones?.length) return null;
   const items = [...b.comprobaciones];
   if (telegram !== null && telegram !== undefined) {
     items.push({ id: 'telegram', ok: telegram, texto: telegram ? 'Te aviso por Telegram' : 'Sin avisos por Telegram' });
   }
   const atrasado = b.desactualizado && b.comprobaciones.every(c => c.id !== 'precios' || c.ok !== false);
-  const [ok, texto] = enLinea === false ? [false, `Sin conexión con tu PC: datos de ${hace(momento, ahora)}`]
+  const [ok, texto] = nube ? (ahora - momento > VIEJO ? [false, `La nube no revisa desde ${hace(momento, ahora)}`]
+    : atrasado ? [false, 'Los datos de este bot están atrasados'] : [true, `La nube revisó ${hace(momento, ahora)}`])
+    : enLinea === false ? [false, `Sin conexión con tu PC: datos de ${hace(momento, ahora)}`]
     : atrasado ? [false, 'Los datos de este bot están atrasados']
       : enLinea !== true || cargandoAlguno || ahora - momento > 120_000 ? [null, 'Esperando datos nuevos de tu PC']
         : [true, 'Los datos de tu PC son recientes'];
   items.push({ id: 'panel', ok, texto });
   const fallos = items.filter(i => i.ok === false);
   const [tono, titulo] = fallos.length ? ['falla', 'Revisa esto antes de operar']
-    : items.some(i => i.ok === null) ? ['espera', 'Comprobando…'] : ['bien', 'Listo para operar'];
+    : items.some(i => i.ok === null) ? ['espera', nube ? 'Hay algo sin comprobar' : 'Comprobando…'] : ['bien', 'Listo para operar'];
   return { tono, titulo, items, fallos };
 }
 
@@ -347,10 +366,13 @@ export function crearBot({ h, $, abrirHoja, cerrarHoja, toast, formulario, campo
   let nube = null;          // { llave, ultimo, momento }: la llave no sale de aquí ni de localStorage
   let falloNube = '';
   let pedidoNube = null, intentoNube = 0;
-  let orden = null;         // parar o reanudar en la nube: { estado: 'enviando' | 'esperando' | 'fin', texto, parado, antes, limite }
+  let orden = null;         // la única orden a la nube: { bot, accion, estado: 'enviando' | 'esperando' | 'fin', texto, ok, antes, horaAntes, limite }
   let relojOrden = 0;
 
   const fuentes = () => elegirFuentes(conexion?.ultimo, nube?.ultimo);
+  const enNube = b => Boolean(nube?.ultimo?.bots.some(x => x.id === b.id));
+  const misBots = () => ordenarBots(fuentes().bots.map(v => v.dato));
+  const ordenEnCurso = () => Boolean(orden && orden.estado !== 'fin');
 
   const dinero = n => (oculto() ? '$ ••••' : `${n < 0 ? '−' : ''}$${miles.format(Math.abs(n))}`);
   const conSigno = n => (oculto() ? '$ ••••' : `${signo(n)}$${miles.format(Math.abs(n))}`);
@@ -470,18 +492,19 @@ export function crearBot({ h, $, abrirHoja, cerrarHoja, toast, formulario, campo
     });
   }
 
+  // Confirma la respuesta `orden` de la nube; una nube que no la manda solo permite mirar si cripto cambió.
   function revisarOrden() {
     if (orden?.estado !== 'esperando') return;
-    const u = nube?.ultimo;
-    const hecho = u && u.generado > orden.antes && u.cripto?.parado === orden.parado;
-    if (!hecho && Date.now() < orden.limite) return;
+    const u = nube?.ultimo, r = u?.orden;
+    const respuesta = r && r.bot === orden.bot && r.accion === orden.accion && r.hora !== orden.horaAntes;
+    const parar = orden.accion === 'parar';
+    const cambio = !r && orden.bot === 'cripto' && u?.generado > orden.antes && u.cripto?.parado === parar;
+    if (!respuesta && !cambio && Date.now() < orden.limite) return;
     clearInterval(relojOrden);
-    orden = {
-      estado: 'fin',
-      texto: hecho ? `Hecho: el bot de cripto quedó ${orden.parado ? 'parado' : 'reanudado'}.`
-        : 'No pude confirmar que la nube lo hiciera. No lo des por hecho: mira más tarde.',
-    };
-    toast(orden.texto);
+    Object.assign(orden, { estado: 'fin', ok: respuesta ? r.ok : cambio },
+      { texto: respuesta ? r.mensaje : cambio ? `Hecho: el bot de cripto quedó ${parar ? 'parado' : 'reanudado'}.`
+        : `No pude confirmar que la nube lo hiciera. No lo des por hecho: mira más tarde${orden.accion === 'depositar' ? ' antes de repetirlo' : ''}.` });
+    toast(dicho(orden.texto));
   }
 
   async function llamar(url, control, cuerpo) {
@@ -572,7 +595,7 @@ export function crearBot({ h, $, abrirHoja, cerrarHoja, toast, formulario, campo
   function huella() {
     const g = nube?.ultimo && nube.ultimo.generado * 1000;
     return JSON.stringify([enLinea, permiso, fallo, atrasados, oculto(), conexion && hace(conexion.momento), conexion?.ultimo, mercado,
-      Boolean(nube), nube?.ultimo, g && hace(g), falloNube, orden?.estado, orden?.texto],
+      Boolean(nube), nube?.ultimo, g && hace(g), falloNube, orden?.bot, orden?.estado, orden?.texto],
       (k, v) => (k === 'actualizado' ? undefined : v));
   }
   function refrescar() {
@@ -596,6 +619,7 @@ export function crearBot({ h, $, abrirHoja, cerrarHoja, toast, formulario, campo
   }
   // El mosaico de Inicio pide una sola vez al entrar; sus repintados seguidos no repiten.
   async function alDia() {
+    if (nube && Date.now() - intentoNube >= CADA_NUBE) pedirNube();
     if (!conexion || pedido || Date.now() - intento < CADA) return;
     intento = Date.now();
     await mirarPermiso();
@@ -605,7 +629,7 @@ export function crearBot({ h, $, abrirHoja, cerrarHoja, toast, formulario, campo
     if (visible() !== 'bot' || document.hidden || $('#hoja').open) return;
     if (Date.now() - intentoNube >= CADA_NUBE) pedirNube();
     // sin nombre de permiso, solo se sigue sondeando si ya se logró conectar
-    if (permiso === 'granted' || (permiso === null && enLinea)) pedir();
+    if (conexion && (permiso === 'granted' || (permiso === null && enLinea))) pedir();
     else refrescar();
   }, CADA);
 
@@ -651,13 +675,13 @@ export function crearBot({ h, $, abrirHoja, cerrarHoja, toast, formulario, campo
       h('header', { class: 'bot-portada sangre bien' },
         escena('dormida'),
         h('h1', {}, 'Conecta tu bot'),
-        h('p', { class: 'suave' }, 'Míralo y manéjalo desde aquí.')),
+        h('p', { class: 'suave' }, 'Míralo y manéjalo desde aquí, con la nube o con tu PC.')),
       h('ol', { class: 'bot-pasos' },
-        paso('pc', 'Tu PC encendida', 'El bot vive en ella.'),
+        paso('pc', 'Tu PC encendida', 'Si tu bot corre en ella.'),
         paso('wifi', 'Mismo wifi', 'El celular y la PC en la red de tu casa.'),
         paso('enlace', 'Abre el panel del bot', 'Toca «Conectar con Mis Finanzas».')),
       h('details', { class: 'bot-pegar' }, h('summary', { 'data-bot': 'pegar' }, 'Pegar el enlace'), formEnlace()),
-      nube ? [h('p', { class: 'suave bot-nota' }, 'La nube ya está conectada: mira Cripto y Lab.'), enlaceConexion()]
+      nube ? [h('p', { class: 'suave bot-nota' }, 'La nube ya está conectada: mira Cripto y Lab. Tus bots saldrán aquí cuando la nube los publique.'), estadoNube(), enlaceConexion()]
         : botones(botonNube()),
     ];
   }
@@ -667,7 +691,7 @@ export function crearBot({ h, $, abrirHoja, cerrarHoja, toast, formulario, campo
     return Array.from(crypto.getRandomValues(new Uint8Array(20)), n => (n % 36).toString(36)).join('');
   }
 
-  function hojaAccion(b, accion) {
+  function hojaAccion(b, accion, deNube) {
     let id = idNuevo();
     let enviando = false;
     const deposita = accion === 'depositar';
@@ -699,6 +723,7 @@ export function crearBot({ h, $, abrirHoja, cerrarHoja, toast, formulario, campo
         }
         cuerpo.monto = (centimos / 100).toFixed(2);
       }
+      if (deNube) return void ordenar(cuerpo.monto);
       if (!conexion) return;
       soltar(); // un pedido anterior traería datos viejos
       enviando = boton.disabled = true;
@@ -726,9 +751,60 @@ export function crearBot({ h, $, abrirHoja, cerrarHoja, toast, formulario, campo
       });
     };
 
+    // «Recibido» no es «hecho»: se confirma leyendo datos.json. Una orden nunca se reenvía sola.
+    function ordenar(monto) {
+      if (!nube?.ultimo || ordenEnCurso()) {
+        aviso.textContent = 'Hay otra orden en camino: espera a que termine.';
+        return;
+      }
+      const { llave } = nube;
+      const mia = orden = { bot: b.id, accion, estado: 'enviando', texto: 'Enviando…' };
+      const abierta = () => boton.isConnected && $('#hoja').open;
+      const fallar = texto => {
+        orden = null;
+        enviando = boton.disabled = false;
+        bloquear(false);
+        aviso.textContent = texto;
+        if (!abierta()) toast(texto);
+        refrescar();
+      };
+      const esperar = texto => {
+        Object.assign(mia, { estado: 'esperando', texto, limite: Date.now() + TOPE_ORDEN });
+        relojOrden = setInterval(pedirNube, CADA_ORDEN);
+        if (abierta()) cerrarHoja();
+        toast(texto);
+        refrescar();
+      };
+      enviando = boton.disabled = true;
+      bloquear(true);
+      aviso.textContent = mia.texto;
+      // se lee justo antes para no confundir la respuesta de una orden vieja con la de esta
+      leerNube(llave, new AbortController()).then(datos => {
+        if (orden !== mia) return;
+        if (!abierta()) { orden = null; return void refrescar(); } // canceló antes de enviar
+        soltarNube();
+        nube = { llave, ultimo: datos, momento: Date.now() };
+        guardarNube();
+        Object.assign(mia, { antes: datos.generado, horaAntes: datos.orden?.hora });
+        return github(llave, new AbortController(), 'actions/workflows/bots.yml/dispatches',
+          { ref: 'main', inputs: { accion, bot: b.id, ...(monto && { monto }) } }).then(() => {
+          if (orden === mia) esperar('Enviado. La nube tarda uno o dos minutos.');
+        }, e => {
+          if (orden !== mia) return;
+          // sin un «no» claro, un depósito pudo haber llegado: se espera en vez de ofrecer repetirlo
+          if (deposita && !/^4/.test(e?.message)) return esperar('No sé si llegó. Espero a la nube: no lo repitas todavía.');
+          fallar(e?.message === '403' || e?.message === '404' ? 'La llave no tiene permiso para dar órdenes. «Actions» debe estar en «Read and write».'
+            : e?.message === '422' ? 'La nube todavía no sabe hacer esa orden. No se hizo nada.'
+              : FALLOS_NUBE[e?.message] ?? 'No sé si llegó: revisa tu internet e inténtalo de nuevo.');
+        });
+      }, e => {
+        if (orden === mia) fallar(`${textoNube(e)} No envié nada.`);
+      });
+    }
+
     const explica = {
       parar: [`${b.nombre} no comprará ni venderá nada${b.modo === 'live' ? ' con tu dinero real' : ''} hasta que lo reanudes.`, 'Lo que tiene se queda. Si tiene freno de seguridad, tampoco actuará.'],
-      reanudar: [`${b.nombre} volverá a revisar y operar${b.modo === 'live' ? ' con dinero real' : ''} en su próximo turno.`, b.modo === 'live' ? 'Si el freno de seguridad espera tu revisión, tendrás que hacerlo desde tu PC.' : 'Si lo detuvo el freno de seguridad, esto lo libera.'],
+      reanudar: [`${b.nombre} volverá a revisar y operar${b.modo === 'live' ? ' con dinero real' : ''} en su próximo turno.`, b.modo === 'live' ? (deNube ? 'Si el freno de seguridad espera tu revisión, puede que esto no baste.' : 'Si el freno de seguridad espera tu revisión, tendrás que hacerlo desde tu PC.') : 'Si lo detuvo el freno de seguridad, esto lo libera.'],
       depositar: [`Se suma dinero a ${b.nombre}. Lo invertirá en sus próximas revisiones.`,
         b.modo === 'paper' ? 'Es dinero ficticio: sale de la reserva de su cuenta de práctica.' : 'Es dinero ficticio: no sale de tu bolsillo.'],
     }[accion];
@@ -802,7 +878,7 @@ export function crearBot({ h, $, abrirHoja, cerrarHoja, toast, formulario, campo
         formEnlace(),
         conexion && botones(h('button', {
           type: 'button', class: 'peligro',
-          onclick: olvidar('¿Olvidar la conexión?', 'Este celular dejará de ver el bot. El bot sigue funcionando en tu PC.', borrarPC),
+          onclick: olvidar('¿Olvidar la conexión?', 'Este celular dejará de ver lo de tu PC. Lo que corre en ella sigue funcionando.', borrarPC),
         }, 'Olvidar conexión'))),
       bloque('La nube', nube ? [
         h('p', { class: 'suave' }, nube.ultimo ? `La nube revisó ${hace(nube.ultimo.generado * 1000)}.` : 'La nube todavía no ha respondido.'),
@@ -812,43 +888,7 @@ export function crearBot({ h, $, abrirHoja, cerrarHoja, toast, formulario, campo
             type: 'button', class: 'peligro',
             onclick: olvidar('¿Olvidar la nube?', 'Este celular borrará la llave y dejará de ver la nube. Los bots siguen funcionando.', borrarNube),
           }, 'Olvidar la nube')),
-      ] : [h('p', { class: 'suave' }, 'Cripto y Lab sin depender de tu PC.'), botones(botonNube())]));
-  }
-
-  // Parar o reanudar por la nube: «recibido» no es «hecho», se confirma leyendo datos.json.
-  function hojaOrden(parar) {
-    const rotulo = parar ? 'Parar el bot' : 'Reanudar el bot';
-    const aviso = h('p', { class: 'bot-envio', role: 'status' });
-    const boton = h('button', { class: parar ? 'principal bot-parar' : 'principal' }, rotulo);
-    const enviar = ev => {
-      ev.preventDefault();
-      if (!nube?.ultimo || (orden && orden.estado !== 'fin')) return;
-      const mia = orden = { estado: 'enviando', texto: 'Enviando…', parado: parar, antes: nube.ultimo.generado };
-      boton.disabled = true;
-      aviso.textContent = mia.texto;
-      github(nube.llave, new AbortController(), 'actions/workflows/bots.yml/dispatches', { ref: 'main', inputs: { accion: parar ? 'parar' : 'reanudar' } }).then(() => {
-        if (orden !== mia) return;
-        Object.assign(mia, { estado: 'esperando', texto: 'Enviado. La nube tarda uno o dos minutos.', limite: Date.now() + TOPE_ORDEN });
-        relojOrden = setInterval(pedirNube, CADA_ORDEN);
-        if (boton.isConnected && $('#hoja').open) cerrarHoja();
-        toast(mia.texto);
-        refrescar();
-      }, e => {
-        if (orden !== mia) return;
-        orden = null;
-        boton.disabled = false;
-        const texto = e?.message === '403' || e?.message === '404' ? 'La llave no tiene permiso para parar o reanudar. «Actions» debe estar en «Read and write».'
-          : FALLOS_NUBE[e?.message] ?? 'No sé si llegó: revisa tu internet e inténtalo de nuevo.';
-        aviso.textContent = texto;
-        if (!boton.isConnected || !$('#hoja').open) toast(texto);
-        refrescar();
-      });
-    };
-    abrirHoja(`${parar ? 'Parar' : 'Reanudar'} · Bot de cripto`,
-      h('form', { novalidate: true, onsubmit: enviar },
-        h('p', {}, parar ? 'Bot de cripto no comprará ni venderá nada hasta que lo reanudes.' : 'Bot de cripto volverá a revisar y operar en su próximo turno.'),
-        h('p', { class: 'suave' }, parar ? 'Lo que tiene se queda. Su freno de seguridad tampoco actuará.' : 'Si lo detuvo el freno de seguridad, esto lo libera.'),
-        aviso, botones(cancelar(), boton)));
+      ] : [h('p', { class: 'suave' }, 'Tus bots sin depender de tu PC.'), botones(botonNube())]));
   }
 
   const hojaTexto = (titulo, ...parrafos) => abrirHoja(titulo, parrafos);
@@ -899,16 +939,23 @@ export function crearBot({ h, $, abrirHoja, cerrarHoja, toast, formulario, campo
     !nube && botones(botonNube()),
   ];
 
-  function manejo(b, sinRed) {
+  // El aviso de la orden sale solo en su bot.
+  function avisoOrden(id) {
+    if (orden?.bot === id) return h('p', { class: orden.ok === false ? 'bot-envio bot-cripto-aviso' : 'bot-envio', role: 'status' }, dicho(orden.texto));
+    return ordenEnCurso() && h('p', { class: 'suave' }, 'Hay otra orden en camino: espera a que termine.');
+  }
+
+  function manejo(b, sinRed, deNube) {
     const parado = b.estado === 'parado';
-    const boton = (accion, dibujo, rotulo, clase, apagado) => h('button', {
-      type: 'button', class: clase, disabled: sinRed || apagado, 'data-bot': accion, onclick: () => hojaAccion(b, accion),
+    const boton = (accion, dibujo, rotulo, clase) => h('button', {
+      type: 'button', class: clase, disabled: sinRed || (deNube && ordenEnCurso()), 'data-bot': accion, onclick: () => hojaAccion(b, accion, deNube),
     }, icono(dibujo), rotulo);
     const real = b.modo === 'live';
     return h('div', { class: 'bot-manejo' },
       botones(real ? enlaceFuera(ALPACA, { class: 'boton bot-depositar', 'data-bot': 'depositar' }, icono('mas'), 'Depositar en Alpaca')
         : boton('depositar', 'mas', 'Depositar', 'principal'),
       parado ? boton('reanudar', 'seguir', 'Reanudar', '') : boton('parar', 'pausa', 'Parar')),
+      deNube && avisoOrden(b.id),
       sinRed && h('p', { class: 'suave' }, 'Para manejarlo, conéctate con tu PC.'),
       real && h('p', { class: 'suave' }, 'El bot detecta tu depósito solo y lo invierte.'));
   }
@@ -1002,7 +1049,7 @@ export function crearBot({ h, $, abrirHoja, cerrarHoja, toast, formulario, campo
   }
 
   function hoyMercado() {
-    const d = mercado?.url === conexion.url && mercado.datos;
+    const d = conexion && mercado?.url === conexion.url && mercado.datos;
     if (!d) return null;
     const falta = /^Cargando/.test(d.error ?? '');
     if (!d.noticias.length && !d.movimientos.length && !d.error) return null;
@@ -1033,7 +1080,8 @@ export function crearBot({ h, $, abrirHoja, cerrarHoja, toast, formulario, campo
       icono('flecha')));
   }
 
-  function detalle(b, sinRed) {
+  function detalle(b) {
+    const deNube = enNube(b), sinRed = !deNube && enLinea !== true;
     if (cargando(b)) {
       return h('div', { class: 'bot-esqueleto', role: 'status' }, h('p', { class: 'suave' }, `Cargando ${b.nombre}…`), h('span', {}), h('span', {}), h('span', {}));
     }
@@ -1046,7 +1094,7 @@ export function crearBot({ h, $, abrirHoja, cerrarHoja, toast, formulario, campo
     const chip = (texto, clase) => h('li', { class: `bot-chip ${clase ?? ''}` }, texto);
     const inicio = b.evolucion[0]?.[1], fin = b.evolucion.at(-1)?.[1];
     const sinCompras = d && !d.posiciones.length;
-    const listo = listoParaOperar(b, {
+    const listo = listoParaOperar(b, deNube ? { nube: true, momento: nube.ultimo.generado * 1000, telegram: nube.ultimo.telegram } : {
       // sin permiso de red local no se piden datos: es como no tener conexión
       enLinea: permiso === 'denied' || (permiso === 'prompt' && enLinea !== true) ? false : enLinea, momento: conexion.momento,
       cargandoAlguno: atrasados, telegram: conexion.ultimo.telegram,
@@ -1061,7 +1109,7 @@ export function crearBot({ h, $, abrirHoja, cerrarHoja, toast, formulario, campo
       b.proxima_revision && h('p', { class: 'bot-proxima suave' }, icono('reloj'),
         h('span', {}, dicho(b.proxima_revision.replace(' (lunes a viernes)', '')))),
       listo && tarjetaListo(listo),
-      manejo(b, sinRed),
+      manejo(b, sinRed, deNube),
       avisos.length > 0 && h('ul', { class: 'bot-avisos' }, avisos.map((a, i) => h('li', {},
         filaBoton(`aviso-${i}`, () => hojaTexto('Aviso', h('p', {}, dicho(a))), icono('alerta'), h('span', { class: 'bot-dos' }, dicho(a)))))),
       !d ? h('div', { class: 'bot-vacio' },
@@ -1088,20 +1136,24 @@ export function crearBot({ h, $, abrirHoja, cerrarHoja, toast, formulario, campo
   }
 
   function conectado() {
-    const datos = conexion.ultimo;
-    const sinRed = enLinea !== true;
-    if (!datos) {
+    const bots = misBots();
+    if (!bots.length) { // solo pasa con la PC enlazada y sin haber respondido
       return [h('header', { class: 'bot-portada sangre gris' },
         escena('dormida'),
         h('h1', {}, enLinea === false || permiso === 'denied' || permiso === 'prompt' ? 'Sin datos todavía' : 'Buscando tu PC…'),
         estadoRed()), enlaceConexion()];
     }
-    const bots = ordenarBots(datos.bots);
     const actual = bots.find(b => b.id === elegido) ?? bots[0];
     const r = resumen(bots);
-    const tono = enLinea === false || permiso === 'denied' ? 'gris' : estadoDe(actual)[0];
-    const cuando = sinRed ? `Datos de ${hace(conexion.momento)}`
-      : `Actualizado ${hace(conexion.momento)}${atrasados ? ' · actualizando…' : datos.bots.some(b => b.desactualizado) ? ' · precios atrasados' : ''}`;
+    const deNube = enNube(actual), hayPC = bots.some(b => !enNube(b));
+    // la PC importa si tiene algún bot, o si aún no ha respondido y puede que tenga el que falta
+    const usaPC = conexion && (hayPC || (bots.length < 2 && !conexion.ultimo));
+    const gris = b => !enNube(b) && enLinea === false;
+    const tono = !deNube && (enLinea === false || permiso === 'denied') ? 'gris' : estadoDe(actual)[0];
+    const cuando = deNube
+      ? `Datos de ${hace(nube.ultimo.generado * 1000)}${actual.desactualizado ? ' · precios atrasados' : ''}${hayPC && enLinea !== true ? ` · lo de tu PC, de ${hace(conexion.momento)}` : ''}`
+      : enLinea !== true ? `Datos de ${hace(conexion.momento)}`
+        : `Actualizado ${hace(conexion.momento)}${atrasados ? ' · actualizando…' : bots.some(b => !enNube(b) && b.desactualizado) ? ' · precios atrasados' : ''}`;
     return [
       h('header', { class: `bot-portada sangre ${tono}` },
         escena(gestoBot(tono, actual)),
@@ -1110,12 +1162,13 @@ export function crearBot({ h, $, abrirHoja, cerrarHoja, toast, formulario, campo
         r?.real > 0 && h('p', { class: 'bot-chip real' }, 'DINERO REAL'),
         r?.sin.length > 0 && h('p', { class: 'suave' }, `Sin contar: ${r.sin.join(', ')}.`),
         h('p', { class: 'bot-cuando suave' }, cuando),
-        estadoRed()),
+        bots.some(enNube) && [sinRevisar('nube'), estadoNube()],
+        usaPC && estadoRed()),
       bots.length > 1 && h('div', { class: 'bot-selector', role: 'group', 'aria-label': plural(bots.length, 'bot', 'bots') }, bots.map(b => h('button', {
         type: 'button', 'aria-pressed': String(b === actual), 'data-bot': `elegir-${b.id}`,
         onclick: () => { elegido = b.id; repintar(); pintado = huella(); $(`[data-bot="elegir-${b.id}"]`)?.focus({ preventScroll: true }); },
-      }, h('span', { class: `bot-punto ${enLinea === false ? 'gris' : estadoDe(b)[0]}`, 'aria-hidden': 'true' }), b.nombre))),
-      h('div', { class: sinRed && enLinea === false ? 'bot-detalle viejo' : 'bot-detalle' }, detalle(actual, sinRed)),
+      }, h('span', { class: `bot-punto ${gris(b) ? 'gris' : estadoDe(b)[0]}`, 'aria-hidden': 'true' }), b.nombre))),
+      h('div', { class: gris(actual) ? 'bot-detalle viejo' : 'bot-detalle' }, detalle(actual)),
       hoyMercado(),
       caminoReal(bots),
       enlaceConexion(),
@@ -1126,25 +1179,28 @@ export function crearBot({ h, $, abrirHoja, cerrarHoja, toast, formulario, campo
     const clase = entrando ? 'bot entra' : 'bot';
     entrando = false;
     pintado = huella();
-    return [h('div', { class: clase }, conexion ? conectado() : sinConectar(), tarjetas(fuentes()), misCuentas())];
+    return [h('div', { class: clase }, conexion || misBots().length ? conectado() : sinConectar(), tarjetas(fuentes()), misCuentas())];
   }
 
   function mosaico() {
-    const bots = conexion?.ultimo && ordenarBots(conexion.ultimo.bots);
-    const r = bots && resumen(bots);
+    const bots = misBots();
+    const r = resumen(bots);
     pintado = huella();
     alDia();
-    const [tono, rotulo] = !conexion ? ['gris', 'Sin conectar'] : enLinea === false ? ['gris', 'Sin conexión']
-      : !bots ? ['gris', 'Sin datos'] : bots.map(estadoDe).find(e => e[0] !== 'bien') ?? ESTADOS.trabajando;
-    const curvaDe = bots?.find(b => b.evolucion?.length > 1 && (b.modo === 'live' || !bots.some(x => x.modo === 'live')));
+    const vacio = !conexion && !bots.length, deNube = bots.some(enNube);
+    const sinPC = enLinea === false && bots.some(b => !enNube(b));
+    const [tono, rotulo] = vacio ? ['gris', 'Sin conectar'] : enLinea === false && !deNube ? ['gris', 'Sin conexión']
+      : !bots.length ? ['gris', 'Sin datos'] : bots.map(estadoDe).find(e => e[0] !== 'bien') ?? ESTADOS.trabajando;
+    const curvaDe = bots.find(b => b.evolucion?.length > 1 && (b.modo === 'live' || !bots.some(x => x.modo === 'live')));
+    const g = deNube && nube.ultimo.generado * 1000;
     return h('button', { type: 'button', class: 'bot-mosaico', 'data-bot': 'mosaico', onclick: () => mostrar('bot') },
       h('span', { class: 'bot-mosaico-nombre' }, h('span', { class: `bot-punto ${tono}`, 'aria-hidden': 'true' }), 'Tu bot'),
-      !conexion ? [h('strong', {}, 'Conecta tu bot'), h('span', { class: 'suave' }, 'Míralo desde aquí')]
+      vacio ? [h('strong', {}, 'Conecta tu bot'), h('span', { class: 'suave' }, 'Míralo desde aquí')]
         : [h('strong', {}, r ? dinero(r.capital) : '—'),
           r?.ganancia != null && h('span', { class: `bot-variacion ${sentido(r.ganancia)}` },
             `${flecha(r.ganancia)} ${r.pct === null ? conSigno(r.ganancia) : porciento(r.pct)}`),
           curvaDe && minicurva(curvaDe.evolucion.map(p => p[1])),
-          h('span', { class: 'suave' }, enLinea === false ? `Datos de ${hace(conexion.momento)}` : rotulo)]);
+          h('span', { class: 'suave' }, sinPC ? `Datos de ${hace(conexion.momento)}` : g && Date.now() - g > VIEJO ? `Datos de ${hace(g)}` : rotulo)]);
   }
 
   // ---------- cripto ----------
@@ -1157,7 +1213,7 @@ export function crearBot({ h, $, abrirHoja, cerrarHoja, toast, formulario, campo
   function datosCripto(c, fuente) {
     const deNube = fuente === 'nube';
     const sinRed = !deNube && enLinea !== true;
-    const apagado = deNube ? Boolean(orden && orden.estado !== 'fin') : sinRed;
+    const apagado = deNube ? ordenEnCurso() : sinRed;
     const nombre = { BTC: 'Bitcoin', ETH: 'Ethereum' };
     const pct = n => h('span', { class: sentido(n) }, `${flecha(n)} ${porciento(n)}`);
     return [
@@ -1181,10 +1237,9 @@ export function crearBot({ h, $, abrirHoja, cerrarHoja, toast, formulario, campo
       c.revision && h('p', { class: 'suave bot-cuando' }, `Última revisión: ${c.revision}${sinRed ? ` · datos de ${hace(conexion.momento)}` : ''}`),
       h('div', { class: 'bot-manejo' }, botones(h('button', {
         type: 'button', disabled: apagado, 'data-bot': c.parado ? 'reanudar' : 'parar',
-        onclick: () => (deNube ? hojaOrden(!c.parado)
-          : hojaAccion({ id: 'cripto', nombre: 'Bot de cripto', modo: 'simulado' }, c.parado ? 'reanudar' : 'parar')),
+        onclick: () => hojaAccion({ id: 'cripto', nombre: 'Bot de cripto', modo: 'simulado' }, c.parado ? 'reanudar' : 'parar', deNube),
       }, icono(c.parado ? 'seguir' : 'pausa'), c.parado ? 'Reanudar' : 'Parar')),
-        deNube && orden && h('p', { class: 'bot-envio', role: 'status' }, orden.texto),
+        deNube && avisoOrden('cripto'),
         sinRed && h('p', { class: 'suave' }, 'Para manejarlo, conéctate con tu PC.')),
     ];
   }

@@ -205,10 +205,11 @@ const criptoNube = {
 };
 
 test('datos.json de la nube: generado obligatorio y cada parte se valida aparte', () => {
-  const nube = { generado: 1798760000, cripto: criptoNube, laboratorio: laboratorio(), cambio: { usdpen: 3.4 }, disciplina: { dias: 3, desde: '01/01/2027', motivo: 'reanudaste' } };
+  const nuevo = { bots: [], deposito: null, telegram: null, orden: null };
+  const nube = { generado: 1798760000, cripto: criptoNube, laboratorio: laboratorio(), cambio: { usdpen: 3.4 }, disciplina: { dias: 3, desde: '01/01/2027', motivo: 'reanudaste' }, ...nuevo };
   assert.deepEqual(validarNube({ ...nube, extra: 1 }), nube);
   assert.deepEqual(validarNube(validarNube(nube)), nube);
-  const parcial = { generado: 1, cripto: null, laboratorio: null, cambio: null, disciplina: null };
+  const parcial = { generado: 1, cripto: null, laboratorio: null, cambio: null, disciplina: null, ...nuevo };
   assert.deepEqual(validarNube(parcial), parcial);
   assert.deepEqual(validarNube({ generado: 1 }), parcial);
   const danado = validarNube({ ...nube, laboratorio: 'x', cambio: { usdpen: 0 } });
@@ -237,8 +238,8 @@ test('cripto, laboratorio y cambio salen de la nube y si no del panel; la discip
   assert.equal(r.deposito, 'dP');
   assert.equal(r.disciplina.dias, 2);
   assert.equal(elegirFuentes(panel, { disciplina: { dias: 0 } }).disciplina.dias, 0);
-  assert.deepEqual(elegirFuentes(null, nube), { cripto: r.cripto, laboratorio: null, cambio: null, deposito: null, disciplina: { dias: 9 } });
-  assert.deepEqual(elegirFuentes(undefined, undefined), { cripto: null, laboratorio: null, cambio: null, deposito: null, disciplina: null });
+  assert.deepEqual(elegirFuentes(null, nube), { cripto: r.cripto, bots: [], laboratorio: null, cambio: null, deposito: null, disciplina: { dias: 9 } });
+  assert.deepEqual(elegirFuentes(undefined, undefined), { cripto: null, bots: [], laboratorio: null, cambio: null, deposito: null, disciplina: null });
 });
 
 test('¿Listo para operar?: panel viejo sin tarjeta, y solo dice «Listo» con todo bien y conectado', () => {
@@ -261,4 +262,60 @@ test('¿Listo para operar?: panel viejo sin tarjeta, y solo dice «Listo» con t
   assert.equal(ver(con(null)).titulo, 'Comprobando…');
   assert.equal(ver(con(false)).titulo, 'Revisa esto antes de operar');
   assert.equal(de({}, { telegram: false }).telegram, false);
+});
+
+const deNube = cambios => validarNube({ generado: 1, cripto: criptoNube, ...cambios });
+const crec = (cambios = {}) => bot({ id: 'crecimiento', nombre: 'Bot de crecimiento', ...cambios });
+const ordenNube = { bot: 'actual', accion: 'depositar', ok: true, mensaje: 'Depositado', hora: 1798760100 };
+const quien = (panel, nube) => elegirFuentes(panel, nube).bots.map(v => [v.dato.id, v.fuente, v.dato.nombre]);
+
+test('bots en la nube: nube vieja, nube sola, uno en cada lado y el mismo en los dos', () => {
+  const panel = validarRespuesta({ bots: [bot(), crec()], deposito: { usd: 100, dia: 1 } });
+  const vieja = deNube({});
+  assert.deepEqual(vieja.bots, []);
+  assert.deepEqual(quien(panel, vieja), [['actual', 'panel', 'Bot estable'], ['crecimiento', 'panel', 'Bot de crecimiento']]);
+  assert.deepEqual(elegirFuentes(panel, vieja).deposito, { usd: 100, dia: 1 });
+  const sola = deNube({ bots: [bot({ nombre: 'Bot Buffett' }), crec()], deposito: { usd: 50, dia: 2 }, telegram: true });
+  assert.deepEqual(quien(null, sola).map(x => x[1]), ['nube', 'nube']);
+  assert.deepEqual(elegirFuentes(null, sola).deposito, { usd: 50, dia: 2 });
+  assert.deepEqual(validarNube(sola), sola); // lo guardado se vuelve a validar igual
+  const uno = deNube({ bots: [bot({ nombre: 'Bot Buffett' })] });
+  assert.deepEqual(quien(panel, uno), [['actual', 'nube', 'Bot Buffett'], ['crecimiento', 'panel', 'Bot de crecimiento']]);
+  assert.deepEqual(quien(panel, sola).map(x => x[1]), ['nube', 'nube']);
+  const juntos = elegirFuentes(panel, sola).bots.map(v => v.dato);
+  assert.equal(juntos.length, 2);
+  assert.equal(resumen(juntos).capital, 2200); // sin sumar dos veces
+});
+
+test('la respuesta de una orden (confirmada, fallida o de otro bot) se lee tal cual', () => {
+  for (const o of [ordenNube, { ...ordenNube, ok: false, mensaje: 'No hay efectivo' }, { ...ordenNube, bot: 'cripto', accion: 'parar' }]) {
+    assert.deepEqual(deNube({ orden: o }).orden, o);
+  }
+  assert.equal(deNube({ orden: null }).orden, null);
+});
+
+test('lo nuevo de la nube mal formado queda vacío sin tumbar lo demás', () => {
+  const malos = {
+    bots: ['x', {}, [null], [bot(), bot()], [bot({ id: 'otro' })], [bot(), crec(), bot()], [bot({ parado: 1 })]],
+    deposito: [{ usd: 0, dia: 1 }, 7],
+    telegram: ['si'],
+    orden: ['x', {}, { ...ordenNube, bot: 'otro' }, { ...ordenNube, accion: 'vender' }, { ...ordenNube, ok: 'si' }, { ...ordenNube, hora: '1' }, { ...ordenNube, mensaje: null }],
+  };
+  for (const [campo, valores] of Object.entries(malos)) {
+    for (const malo of valores) {
+      const n = deNube({ [campo]: malo });
+      assert.deepEqual(n[campo], campo === 'bots' ? [] : null, `${campo}: ${JSON.stringify(malo)?.slice(0, 80)}`);
+      assert.deepEqual(n.cripto, criptoNube);
+    }
+  }
+});
+
+test('un bot de la nube no espera a la PC en «¿Listo para operar?»', () => {
+  const b = (ok = true) => validarNube({ generado: 1, bots: [bot({ comprobaciones: [{ id: 'revision', ok, texto: 'r' }] })] }).bots[0];
+  const HORA = 3_600_000;
+  const ver = (horas, ok) => listoParaOperar(b(ok), { nube: true, momento: 0, telegram: null }, horas * HORA);
+  assert.equal(ver(5).titulo, 'Listo para operar');
+  assert.equal(ver(5).items.at(-1).texto, 'La nube revisó hace 5 h');
+  assert.deepEqual(ver(25).fallos.map(f => f.texto), ['La nube no revisa desde hace 1 día']);
+  assert.equal(ver(5, null).titulo, 'Hay algo sin comprobar');
 });
