@@ -307,7 +307,7 @@ const estadoDe = b => (cargando(b) ? ['gris', 'Cargando…'] : ESTADOS[b.error !
 // El gesto de la chica según el tono de la portada: sin datos o parado duerme, un problema la preocupa.
 export const gestoBot = (tono, b) => (tono === 'gris' || (b.error === null && b.estado === 'parado') ? 'dormida' : tono === 'bien' ? 'feliz' : 'preocupada');
 
-export function crearBot({ h, $, abrirHoja, cerrarHoja, toast, formulario, campo, plural, oculto, repintar, mostrar, visible, chica, tarjetas }) {
+export function crearBot({ h, $, abrirHoja, cerrarHoja, toast, formulario, campo, plural, oculto, repintar, mostrar, visible, escena, tarjetas }) {
   let conexion = null;      // { url, ultimo, momento }
   let enLinea = null;       // null: todavía no se sabe
   let fallo = '';
@@ -625,8 +625,8 @@ export function crearBot({ h, $, abrirHoja, cerrarHoja, toast, formulario, campo
     const paso = (dibujo, titulo, detalle) => h('li', {}, h('span', { class: 'bot-circulo' }, icono(dibujo)),
       h('span', {}, h('strong', {}, titulo), h('span', { class: 'suave' }, detalle)));
     return [
-      h('header', { class: 'bot-portada bien' },
-        chica('dormida', 'media'),
+      h('header', { class: 'bot-portada sangre bien' },
+        escena('dormida'),
         h('h1', {}, 'Conecta tu bot'),
         h('p', { class: 'suave' }, 'Míralo y manéjalo desde aquí.')),
       h('ol', { class: 'bot-pasos' },
@@ -1048,8 +1048,8 @@ export function crearBot({ h, $, abrirHoja, cerrarHoja, toast, formulario, campo
     const datos = conexion.ultimo;
     const sinRed = enLinea !== true;
     if (!datos) {
-      return [h('header', { class: 'bot-portada gris' },
-        chica('dormida', 'media'),
+      return [h('header', { class: 'bot-portada sangre gris' },
+        escena('dormida'),
         h('h1', {}, enLinea === false || permiso === 'denied' || permiso === 'prompt' ? 'Sin datos todavía' : 'Buscando tu PC…'),
         estadoRed()), enlaceConexion()];
     }
@@ -1060,8 +1060,8 @@ export function crearBot({ h, $, abrirHoja, cerrarHoja, toast, formulario, campo
     const cuando = sinRed ? `Datos de ${hace(conexion.momento)}`
       : `Actualizado ${hace(conexion.momento)}${atrasados ? ' · actualizando…' : datos.bots.some(b => b.desactualizado) ? ' · precios atrasados' : ''}`;
     return [
-      h('header', { class: `bot-portada ${tono}` },
-        chica(gestoBot(tono, actual), 'media'),
+      h('header', { class: `bot-portada sangre ${tono}` },
+        escena(gestoBot(tono, actual)),
         h('p', { class: 'etiqueta' }, r && r.total > 1 ? 'Capital de tus bots' : 'Capital de tu bot'),
         r ? [cifra(r.capital, 'bot-cifra'), variacion(r.ganancia, r.pct)] : h('p', { class: 'bot-cifra' }, '—'),
         r?.real > 0 && h('p', { class: 'bot-chip real' }, 'DINERO REAL'),

@@ -279,11 +279,13 @@ export function crearGimnasio({
     { class: 'accion', 'aria-label': titulo, 'aria-description': detalle });
   const foto = (nombre, clase) => h('img', { class: clase, src: `fotos/${nombre}.webp`, alt: '' });
   // Casa: dos fotos alternas. El resto: el grupo con más ejercicios principales del día.
-  const fotoDe = (programa, indice) => {
-    if (programa.equipo === 'casa') return indice % 2 ? 'casa2' : 'casa1';
-    const cuenta = g => programa.rutinas[indice].ejercicios.filter(x => infoEj(x.ej).musculo in GRUPOS[g].musculos).length;
+  const grupoDe = ejercicios => {
+    const cuenta = g => ejercicios.filter(x => infoEj(x.ej).musculo in GRUPOS[g].musculos).length;
     return Object.keys(GRUPOS).reduce((a, g) => (cuenta(g) > cuenta(a) ? g : a));
   };
+  const fotoDe = (programa, indice) => (programa.equipo === 'casa' ? (indice % 2 ? 'casa2' : 'casa1') : grupoDe(programa.rutinas[indice].ejercicios));
+  // Foto a sangre por detrás de la cabecera, en el entreno en curso y el resultado.
+  const fondoEntreno = grupo => h('div', { class: 'escena-foto', 'aria-hidden': 'true' }, foto(grupo, 'escena-img'));
   const cabecera = (titulo, derecha, antes) => h('header', { class: 'cabecera' }, antes, h('h1', {}, titulo), derecha);
   const segmentos = (hechos, total, etiqueta) => h('div', { class: 'segmentos', role: 'img', 'aria-label': `${etiqueta}: ${hechos} de ${total}` },
     Array.from({ length: total }, (_, i) => h('span', { class: i < hechos ? 'lleno' : null })));
@@ -569,13 +571,16 @@ export function crearGimnasio({
   }
   const luego = () => { try { return localStorage.getItem(LUEGO); } catch { return null; } };
 
+  // La portada del día: foto a sangre con la cabecera encima.
+  const portadaDia = (imagen, clase, ...contenido) => h('section', { class: 'tarjeta proxima sangre ' + clase },
+    foto(imagen, 'fondo'), cabecera('Entreno', chipRacha()), contenido);
+
   function tarjetaEntreno(programa, indice, rotulo) {
     const r = programa.rutinas[indice];
     const datos = { nombre: r.nombre, origen: { programa: programa.id, rutina: indice }, ejercicios: r.ejercicios };
     const series = r.ejercicios.reduce((t, x) => t + x.series, 0);
     const musculos = nombresMusculos(r.ejercicios).split(', ').filter(Boolean);
-    return h('section', { class: 'tarjeta proxima' },
-      foto(fotoDe(programa, indice), 'fondo'),
+    return portadaDia(fotoDe(programa, indice), '',
       h('p', { class: 'dia-chip' }, rotulo),
       h('h2', {}, r.nombre),
       h('ul', { class: 'chips', 'aria-label': 'Resumen' },
@@ -618,13 +623,10 @@ export function crearGimnasio({
     const hoy = fechaHoy();
     const cal = calendario(gym, hoy);
     const [gesto, titulo, detalle] = frase(hoy, cal);
-    const arriba = [
-      cabecera('Entreno', chipRacha()),
-      h('div', { class: 'saludo' }, chica(gesto, 'guia'), h('p', { class: 'globo' }, h('strong', {}, titulo), detalle)),
-    ];
+    const saludo = h('div', { class: 'saludo' }, chica(gesto, 'guia'), h('p', { class: 'globo' }, h('strong', {}, titulo), detalle));
     if (!cal) {
       return [
-        arriba,
+        portadaDia('gimnasio', 'corta', saludo),
         h('section', { class: 'bloque' },
           h('div', { class: 'fila titulo-bloque' }, h('h2', {}, 'Elige un programa'), boton('Ver programas', hojaPlanes, { class: 'enlace' })),
           h('div', { class: 'carril' }, PROGRAMAS.map(p => portadaPrograma(p)))),
@@ -635,13 +637,13 @@ export function crearGimnasio({
     }
     const { programa, siguiente: sig } = cal;
     return [
-      arriba,
-      tiraSemana(hoy),
       sig
         ? tarjetaEntreno(programa, sig.rutina, `${sig.fecha === hoy ? 'Hoy' : sig.fecha < hoy ? 'Pendiente del ' + DIAS[diaSemana(sig.fecha)].toLowerCase() : DIAS[diaSemana(sig.fecha)]} · ${verFecha(sig.fecha)}`)
-        : h('section', { class: 'tarjeta cierre' }, h('h2', {}, cal.terminado ? 'Plan terminado' : 'Semana completa'),
+        : portadaDia('gimnasio', 'corta cierre', h('h2', {}, cal.terminado ? 'Plan terminado' : 'Semana completa'),
           h('p', {}, cal.terminado ? 'Buen trabajo. Elige el siguiente.' : 'Buen trabajo. Descansa o haz un entreno libre.'),
           cal.terminado && boton('Ver programas', hojaPlanes, { class: 'principal' })),
+      saludo,
+      tiraSemana(hoy),
       h('section', { class: 'tarjeta avance' },
         anillo({ parte: cal.hechos / cal.total, tam: 104, grosor: 10, color: 'var(--verde)', titulo: `Entrenos del plan: ${cal.hechos} de ${cal.total}` },
           h('strong', {}, String(cal.hechos)), h('small', {}, `de ${cal.total}`)),
@@ -959,9 +961,9 @@ export function crearGimnasio({
     const meta = x.series.find(y => !y.hecha) ?? x.series.at(-1);
     const antes = marcaAnterior(gym, x.ej);
     return [
+      grupo && fondoEntreno(grupo),
       arriba, avance, carrusel,
       h('section', { class: 'escena' },
-        grupo && h('div', { class: 'escena-foto', 'aria-hidden': 'true' }, foto(grupo, 'escena-img')),
         h('div', { class: 'escena-datos' },
           h('h1', {}, e.nombre),
           porQue(x),
@@ -1039,7 +1041,7 @@ export function crearGimnasio({
     const hoy = fechaHoy();
     const antes = new Set(logros({ ...gym, sesiones: gym.sesiones.filter(x => x.id !== r.sesion.id) }, hoy).filter(l => l.hecho).map(l => l.id));
     const nuevas = logros(gym, hoy).filter(l => l.hecho && !antes.has(l.id));
-    return [h('div', { class: 'resultado' },
+    return [fondoEntreno(grupoDe(r.sesion.ejercicios)), h('div', { class: 'resultado' },
       chica('feliz', 'media'),
       h('header', {}, h('p', { class: 'etiqueta' }, 'Entreno guardado'), h('h1', {}, r.sesion.nombre)),
       nuevas.length > 0 && h('section', { class: 'medallas-nuevas' }, h('h2', {}, nuevas.length === 1 ? '¡Medalla nueva!' : '¡Medallas nuevas!'),

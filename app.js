@@ -101,6 +101,8 @@ const lista = (...filas) => h('ul', { class: 'lista' }, filas);
 const grupo = (titulo, ...filas) => h('section', { class: 'modulo' }, h('h2', { class: 'etiqueta' }, titulo), h('ul', { class: 'lista bloques' }, filas));
 // La chica acompaña; el dato siempre va además en texto.
 const chica = (gesto, clase = '') => h('img', { class: 'chica ' + clase, src: `chica/${gesto}.svg`, alt: '', width: 400, height: 400, decoding: 'async' });
+// La misma chica a sangre (cielo completo, sin círculo), para las portadas.
+const escena = gesto => h('img', { class: 'escena-chica', src: `chica/escena-${gesto}.svg`, alt: '', width: 520, height: 530, decoding: 'async' });
 const vacioCaja = (gesto, titulo, detalle, ...acciones) => h('section', { class: 'vacio' },
   gesto && chica(gesto, 'media'), h('h2', {}, titulo), h('p', { class: 'suave' }, detalle), acciones);
 const boton = (rotulo, alTocar, clase, ic) => h('button', { type: 'button', class: clase, onclick: alTocar }, ic && icono(ic), rotulo);
@@ -454,16 +456,14 @@ const hojaCuadre = () => abrirHoja('Ajustar con mi dinero real', formCuadre('Gua
 
 function portadaInicio(hoy) {
   const d = disponible(estado, hoy);
-  // El arco rodea a la chica como un halo; flota según el reloj para que repintar no reinicie el movimiento.
-  const halo = (opciones, gesto) => {
-    const img = chica(gesto);
-    img.style.animationDelay = `-${Date.now() % 5000}ms`;
-    const el = anillo({ arco: true, tam: 220, grosor: 8, ...opciones }, img);
+  // El arco va junto a la cifra; en el centro, qué parte del dinero libre queda.
+  const halo = (opciones, ...centro) => {
+    const el = anillo({ arco: true, tam: 80, grosor: 8, ...opciones }, ...centro);
     el.classList.add('halo');
     return el;
   };
   if (!d.cuadre && !estado.ajustes.sueldo && !d.ingresos) {
-    return portada('azul', halo({ parte: 0, titulo: 'Falta tu sueldo' }, 'normal'), h('h2', { class: 'globo ritmo' }, 'Falta tu sueldo'),
+    return portada('sangre azul', escena('normal'), h('h2', { class: 'globo ritmo' }, 'Falta tu sueldo'),
       h('p', { class: 'suave' }, 'Con él te digo cuánto gastar cada día.'),
       boton('Poner mi sueldo', () => { ir('ajustes'); hojaSueldo(); }, 'principal'));
   }
@@ -474,13 +474,16 @@ function portadaInicio(hoy) {
   const rotulo = noAlcanza ? 'Este mes te faltan' : pasado ? 'Hoy te pasaste por' : 'Hoy puedes gastar';
   const monto = noAlcanza ? -d.disponible : Math.abs(d.hoy);
   const frase = noAlcanza ? 'No alcanza para todo' : pasado ? 'Mañana se reparte de nuevo' : parte < marca - 0.1 ? 'Vas un poco rápido' : 'Vas bien';
-  return portada(tono,
-    halo({ parte, marca, color, titulo: `${rotulo} ${soles(monto)}. ${frase}.` },
-      noAlcanza || pasado ? 'preocupada' : frase === 'Vas bien' ? 'feliz' : 'normal'),
+  return portada('sangre ' + tono + (frase === 'Vas bien' ? ' va-bien' : ''),
+    escena(noAlcanza || pasado ? 'preocupada' : frase === 'Vas bien' ? 'feliz' : 'normal'),
     h('p', { class: 'globo ritmo' }, frase),
     h('span', { class: 'etiqueta' }, rotulo), cifra(monto),
-    h('p', { class: 'suave' }, noAlcanza ? '' : `Quedan ${soles(d.disponible)} · `, `${noAlcanza ? (d.dias === 1 ? 'Falta' : 'Faltan') : d.dias === 1 ? 'falta' : 'faltan'} ${plural(d.dias, 'día', 'días')}`),
-    boton('Ver detalle', () => hojaMes(d), 'enlace'));
+    h('div', { class: 'fila-halo' },
+      halo({ parte, marca, color, titulo: `${rotulo} ${soles(monto)}. ${frase}.` },
+        h('strong', {}, `${Math.round(parte * 100)}%`), h('small', {}, 'libre')),
+      h('div', {},
+        h('p', { class: 'suave' }, noAlcanza ? '' : `Quedan ${soles(d.disponible)} · `, `${noAlcanza ? (d.dias === 1 ? 'Falta' : 'Faltan') : d.dias === 1 ? 'falta' : 'faltan'} ${plural(d.dias, 'día', 'días')}`),
+        boton('Ver detalle', () => hojaMes(d), 'enlace'))));
 }
 
 // Con una sola opción se va directo; con varias se elige; sin ninguna, a la sección donde se crea.
@@ -1101,9 +1104,9 @@ function vistaBienvenida() {
   };
   const saltar = boton('Saltar por ahora', avanzar, 'enlace saltar');
   const siguiente = h('div', { class: 'botones' }, boton('Siguiente', avanzar, 'principal'));
-  const cabeza = (gesto, titulo) => h('header', { class: 'heroe azul' },
+  const cabeza = (gesto, titulo) => h('header', { class: 'heroe sangre azul bienvenida' },
     h('div', { class: 'pasos-barra', 'aria-hidden': 'true' }, [1, 2, 3, 4].map(n => h('span', { class: n <= paso ? 'hecho' : null }))),
-    chica(gesto, 'bienvenida'), h('p', { class: 'etiqueta' }, `Paso ${paso} de 4`), h('h1', { class: 'titular' }, titulo));
+    escena(gesto), h('p', { class: 'etiqueta' }, `Paso ${paso} de 4`), h('h1', { class: 'titular' }, titulo));
   if (paso === 1) {
     return [cabeza('feliz', 'Hola. Vamos a ordenar tu plata, sin complicarnos.'), formSueldo('Siguiente', avanzar, false), saltar];
   }
@@ -1188,7 +1191,7 @@ function tarjetaRachas(disciplina, hoy) {
 }
 
 const bot = crearBot({
-  h, $, abrirHoja, cerrarHoja, toast, formulario, campo, plural, repintar: render, chica,
+  h, $, abrirHoja, cerrarHoja, toast, formulario, campo, plural, repintar: render, escena,
   tarjetas: datos => {
     const hoy = fechaHoy();
     return [!danado && tarjetaExcedente(datos?.cambio, datos?.deposito, hoy), tarjetaRachas(datos?.disciplina, hoy)];

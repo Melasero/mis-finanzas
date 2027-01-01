@@ -154,7 +154,7 @@ export function crearJuego({ h, $, abrirHoja, cerrarHoja, toast, chica, visible 
   function grafico({ velas, marcas = [], escala = 1, fechas = true, actual, titulo }) {
     const ancho = Math.min(innerWidth, 544) - 32;
     const alto = Math.round(Math.max(200, Math.min(320, innerHeight * .34)));
-    const eje = 58, pie = fechas ? 18 : 4, volumen = 34;
+    const eje = 66, pie = fechas ? 18 : 4, volumen = 34;
     const util = ancho - eje, fondo = alto - pie, base = fondo - volumen - 6;
     const paso = util / Math.max(velas.length, A_LA_VISTA / 2), cuerpo = Math.max(2, paso * .7);
     let min = Math.min(...velas.map(v => v.l)), max = Math.max(...velas.map(v => v.h));

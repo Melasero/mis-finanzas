@@ -1,5 +1,5 @@
 /* Demostraciones animadas (demo.js). Los colores salen de estilos.css. */
-.demo { --fondo: var(--papel, #0e0a15); --acento: var(--verde, #c4b0ff); display: block; width: 100%; max-width: 320px; height: auto; margin: 8px auto; background: var(--fondo); border: 1px solid var(--borde, #32284a); border-radius: 18px; }
+.demo { --fondo: var(--papel, #0e0a15); --acento: var(--verde, #c4b0ff); display: block; width: 100%; max-width: 320px; height: auto; margin: var(--e2) auto; background: var(--fondo); border: 1px solid var(--borde, #32284a); border-radius: var(--r2); }
 .demo line { stroke-linecap: round; }
 .demo .piel { stroke: #6f6190; }
 .demo .piel.lejos { stroke: #46395f; }
