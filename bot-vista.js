@@ -727,7 +727,7 @@ export function crearBot({ h, $, abrirHoja, cerrarHoja, toast, formulario, campo
     };
 
     const explica = {
-      parar: [`${b.nombre} no comprará ni venderá nada${b.modo === 'live' ? ' con tu dinero real' : ''} hasta que lo reanudes.`, 'Lo que tiene se queda. Su freno de seguridad tampoco actuará.'],
+      parar: [`${b.nombre} no comprará ni venderá nada${b.modo === 'live' ? ' con tu dinero real' : ''} hasta que lo reanudes.`, 'Lo que tiene se queda. Si tiene freno de seguridad, tampoco actuará.'],
       reanudar: [`${b.nombre} volverá a revisar y operar${b.modo === 'live' ? ' con dinero real' : ''} en su próximo turno.`, b.modo === 'live' ? 'Si el freno de seguridad espera tu revisión, tendrás que hacerlo desde tu PC.' : 'Si lo detuvo el freno de seguridad, esto lo libera.'],
       depositar: [`Se suma dinero a ${b.nombre}. Lo invertirá en sus próximas revisiones.`,
         b.modo === 'paper' ? 'Es dinero ficticio: sale de la reserva de su cuenta de práctica.' : 'Es dinero ficticio: no sale de tu bolsillo.'],
@@ -957,7 +957,7 @@ export function crearBot({ h, $, abrirHoja, cerrarHoja, toast, formulario, campo
     hojaTexto(s.nombre,
       s.precio !== null && h('p', { class: 'bot-cifra-media' }, dinero(s.precio)),
       d !== null && h('p', {}, `Está ${Math.abs(d).toFixed(1)} % ${d >= 0 ? 'por encima' : 'por debajo'} de su media.`),
-      h('p', { class: 'suave' }, `La media es el precio promedio de los últimos 200 días de mercado${s.media200 !== null ? ` (${dinero(s.media200)})` : ''}. Por encima, el bot entiende que va en subida; por debajo, en bajada.`),
+      h('p', { class: 'suave' }, `La media es el precio promedio de los últimos 200 días de mercado${s.media200 !== null ? ` (${dinero(s.media200)})` : ''}. Por encima suele ir en subida; por debajo, en bajada.`),
       s.motivo && h('p', {}, dicho(s.motivo)),
       s.objetivo_pct !== null && h('p', { class: 'suave' }, `Parte que le toca ahora: ${s.objetivo_pct} %.`),
       s.desactualizado && h('p', { class: 'suave' }, 'Este precio está atrasado.'));
