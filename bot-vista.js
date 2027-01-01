@@ -1,6 +1,6 @@
 // Los bots de la PC se leen y manejan por la red de la casa; los de la nube, por GitHub. De cada bot manda la nube.
 // Nada de lo que llega se pinta sin validar.
-import { curva } from './graficas.js';
+import { curva, barras } from './graficas.js';
 import { parsearMonto } from './finanzas.js';
 
 const CLAVE = 'misfinanzas-bot';
@@ -340,6 +340,24 @@ const signo = n => (n > 0 ? '+' : n < 0 ? '−' : '');
 const sentido = n => (n > 0 ? 'sube' : n < 0 ? 'baja' : 'igual');
 const flecha = n => (n > 0 ? '▲' : n < 0 ? '▼' : '•');
 const porciento = n => `${signo(n)}${Math.abs(n).toFixed(1)} %`;
+
+// Simulación con precios pasados, sin depósitos: rendimiento de cada año desde 2006. `antes` es 1986-2005.
+export const HISTORIA = {
+  crecimiento: { media: 15.8, caida: -38.6, antes: -59.5,
+    anios: [16.2, 13.9, -10.1, 45.3, 7.8, -10.8, 18.2, 74.0, 30.0, -15.0, 12.3, 55.4, -2.6, 26.3, 44.9, 53.8, -30.2, 39.0, 41.0, 14.1, -17.2] },
+  actual: { media: 10.1, caida: -55.2, antes: -47.4, // es el índice: lo único que compra
+    anios: [15.1, 4.5, -36.9, 25.2, 14.2, 1.3, 15.1, 31.3, 12.7, 0.6, 11.2, 20.9, -5.1, 30.4, 17.6, 28.1, -18.5, 25.5, 24.4, 17.3, 8.8] },
+};
+
+export function movimientosCartera(b) {
+  const posiciones = b.cuenta?.datos?.posiciones ?? [];
+  const filas = posiciones.flatMap(p => {
+    const s = b.simbolos.find(x => x.nombre === p.nombre);
+    return !s || s.desactualizado || s.cambio_pct === null || s.cambio_pct <= -100 ? []
+      : [{ nombre: p.nombre, usd: p.valor - p.valor / (1 + s.cambio_pct / 100) }];
+  }).sort((x, y) => Math.abs(y.usd) - Math.abs(x.usd));
+  return filas.length ? { total: filas.reduce((t, f) => t + f.usd, 0), filas, faltan: posiciones.length - filas.length } : null;
+}
 
 const ESTADOS = {
   trabajando: ['bien', 'Trabajando'], parado: ['rojo', 'Parado'], freno: ['ambar', 'Freno de seguridad'],
@@ -983,32 +1001,73 @@ export function crearBot({ h, $, abrirHoja, cerrarHoja, toast, formulario, campo
       navigator.userAgent.includes('Android') && fila('cuenta-yape', 'intent://yape.com.pe/#Intent;scheme=yape;package=com.bcp.innovacxion.yapeapp;end', 'Yape', 'Abrir la app')));
   }
 
-  function posiciones(d) {
-    const total = d.capital > 0 ? d.capital : 1;
-    const fila = (nombre, valor, ganancia, clase) => {
+  function posiciones(b) {
+    const d = b.cuenta.datos, total = d.capital > 0 ? d.capital : 1, m = movimientosCartera(b);
+    const fila = (nombre, valor, ganancia) => {
       const barra = h('span', {});
       barra.style.width = `${Math.max(0, Math.min(100, (valor / total) * 100))}%`;
-      return h('li', { class: clase },
-        h('div', { class: 'bot-linea' }, h('span', {}, nombre), h('strong', {}, dinero(valor))),
-        h('div', { class: 'bot-barra', 'aria-hidden': 'true' }, barra),
-        h('div', { class: 'bot-linea suave' }, h('span', {}, `${Math.round((valor / total) * 100)} % del total`),
-          ganancia !== null && h('span', { class: sentido(ganancia) }, `${flecha(ganancia)} ${conSigno(ganancia)}`)));
+      return [
+        h('span', { class: 'bot-linea' }, h('span', {}, nombre), h('strong', {}, dinero(valor))),
+        h('span', { class: 'bot-barra', 'aria-hidden': 'true' }, barra),
+        h('span', { class: 'bot-linea suave' }, h('span', {}, `${Math.round((valor / total) * 100)} % del total`),
+          ganancia !== null && h('span', { class: sentido(ganancia) }, `${flecha(ganancia)} ${conSigno(ganancia)}`))];
     };
-    return modulo('En qué está', h('ul', { class: 'bot-lista' },
-      d.posiciones.map(p => fila(dicho(p.nombre), p.valor, p.ganancia)),
-      fila('Efectivo sin invertir', d.efectivo, null, 'efectivo')));
+    return modulo('En qué está',
+      m && h('p', { class: 'suave' }, b.mercado_abierto ? 'Hoy: ' : 'Último día de bolsa: ',
+        h('strong', { class: sentido(m.total) }, `${flecha(m.total)} ${conSigno(m.total)}`),
+        `. Lo que más movió: ${dicho(m.filas[0].nombre)}.${m.faltan ? ` Faltan datos de ${m.faltan}.` : ''}`),
+      h('ul', { class: 'bot-lista' },
+        d.posiciones.map((p, i) => h('li', {}, h('button', {
+          type: 'button', class: 'bot-posicion', 'data-bot': `posicion-${i}`, onclick: () => hojaPosicion(b, p, total),
+        }, fila(dicho(p.nombre), p.valor, p.ganancia)))),
+        h('li', { class: 'efectivo' }, fila('Efectivo sin invertir', d.efectivo, null))));
   }
 
-  function hojaPrecio(s) {
+  const dato = (titulo, texto) => [h('dt', { class: 'suave' }, titulo), h('dd', {}, texto)];
+
+  function hojaPosicion(b, p, total) {
+    const s = b.simbolos.find(x => x.nombre === p.nombre), coste = p.ganancia === null ? null : p.valor - p.ganancia;
+    const noticias = (conexion && mercado?.url === conexion.url && mercado.datos?.noticias || []).filter(n => n.nombre === p.nombre).slice(0, 2);
+    abrirHoja(dicho(p.nombre), h('div', { class: 'bot lab-hoja' },
+      cifra(p.valor, 'bot-cifra-media'),
+      variacion(p.ganancia, coste > 0 ? (p.ganancia / coste) * 100 : null),
+      h('dl', {},
+        coste !== null && dato('Lo que costó', dinero(coste)),
+        dato('Parte de tu cartera', `${Math.round((p.valor / total) * 100)} %`),
+        s && s.cambio_pct !== null && dato('Cambio del último día', `${flecha(s.cambio_pct)} ${porciento(s.cambio_pct)}`)),
+      s && textoPrecio(s),
+      noticias.length > 0 && [h('h3', {}, 'Noticias'), h('ul', { class: 'bot-lista' }, noticias.map((n, i) => titular(n, `posicion-${i}`)))]));
+  }
+
+  function hojaHistoria(b) {
+    const { media, caida, antes, anios } = HISTORIA[b.id], indice = HISTORIA.actual;
+    const grafico = barras({
+      puntos: anios.map((valor, i) => ({ etiqueta: String(2006 + i), valor, texto: porciento(valor) })),
+      titulo: 'Ganancia o pérdida de cada año, 2006 a 2026',
+    });
+    abrirHoja(b.nombre, h('div', { class: 'bot lab-hoja bot-historia' },
+      h('p', { class: 'suave' }, 'Simulación con precios pasados, sin depósitos. No es dinero ganado por este bot ni promete lo que viene.'),
+      grafico,
+      h('dl', {},
+        dato('Promedio al año', porciento(media)),
+        dato('Años que ganó', `${anios.filter(x => x > 0).length} de ${anios.length}`),
+        dato('Peor caída', porciento(caida)),
+        dato('Peor caída entre 1986 y 2005', porciento(antes)),
+        b.id === 'crecimiento' && dato('El índice S&P 500, para comparar',
+          `${porciento(indice.media)} al año, peor caída ${porciento(indice.caida)}. El bot le ganó ${anios.filter((x, i) => x > indice.anios[i]).length} de ${anios.length} años.`))));
+  }
+
+  function textoPrecio(s) {
     const d = s.distancia_pct;
-    hojaTexto(s.nombre,
-      s.precio !== null && h('p', { class: 'bot-cifra-media' }, dinero(s.precio)),
+    return [
       d !== null && h('p', {}, `Está ${Math.abs(d).toFixed(1)} % ${d >= 0 ? 'por encima' : 'por debajo'} de su media.`),
       h('p', { class: 'suave' }, `La media es el precio promedio de los últimos 200 días de mercado${s.media200 !== null ? ` (${dinero(s.media200)})` : ''}. Por encima suele ir en subida; por debajo, en bajada.`),
       s.motivo && h('p', {}, dicho(s.motivo)),
       s.objetivo_pct !== null && h('p', { class: 'suave' }, `Parte que le toca ahora: ${s.objetivo_pct} %.`),
-      s.desactualizado && h('p', { class: 'suave' }, 'Este precio está atrasado.'));
+      s.desactualizado && h('p', { class: 'suave' }, 'Este precio está atrasado.')];
   }
+
+  const hojaPrecio = s => hojaTexto(s.nombre, s.precio !== null && h('p', { class: 'bot-cifra-media' }, dinero(s.precio)), textoPrecio(s));
 
   function precios(b) {
     return modulo('Precios que vigila', h('ul', { class: 'bot-lista' }, b.simbolos.map(s => h('li', {},
@@ -1121,7 +1180,7 @@ export function crearBot({ h, $, abrirHoja, cerrarHoja, toast, formulario, campo
             curva({
               puntos: b.evolucion.map(([etiqueta, valor]) => ({ etiqueta, valor, texto: dinero(valor) })),
               titulo: `Evolución de ${b.nombre}`, color: fin < inicio ? 'var(--rojo)' : 'var(--bien)',
-            })), posiciones(d)],
+            })), posiciones(b)],
       h('button', {
         type: 'button', class: 'bot-decision', 'data-bot': 'decision',
         onclick: () => hojaTexto('Qué decidió', h('p', {}, h('strong', {}, dicho(b.decision.titulo))),
@@ -1130,6 +1189,9 @@ export function crearBot({ h, $, abrirHoja, cerrarHoja, toast, formulario, campo
           b.perdida_maxima_usd !== null && h('p', { class: 'suave' }, `Freno de seguridad: se activa si pierde ${dinero(b.perdida_maxima_usd)} desde su mejor momento.`)),
       }, h('span', { class: 'bot-circulo' }, icono('chispa')),
       h('span', {}, h('strong', {}, 'Qué decidió'), h('span', { class: 'suave bot-dos' }, dicho(b.decision.titulo))), icono('flecha')),
+      HISTORIA[b.id] && h('button', { type: 'button', class: 'bot-decision', 'data-bot': 'historia', onclick: () => hojaHistoria(b) },
+        h('span', { class: 'bot-circulo' }, icono('reloj')),
+        h('span', {}, h('strong', {}, 'Cómo le habría ido'), h('span', { class: 'suave bot-dos' }, 'Año por año, con precios pasados')), icono('flecha')),
       b.simbolos.length > 0 && precios(b),
       b.actividad.length > 0 && actividad(b),
     ];
@@ -1272,7 +1334,6 @@ export function crearBot({ h, $, abrirHoja, cerrarHoja, toast, formulario, campo
   }
 
   function hojaEstrategia(e, ref, capital) {
-    const dato = (titulo, texto) => [h('dt', { class: 'suave' }, titulo), h('dd', {}, texto)];
     abrirHoja(e.nombre, h('div', { class: 'bot lab-hoja' },
       h('p', { class: 'suave' }, `${estadoLab(e)} · Dinero ficticio`),
       cifra(e.valor, 'bot-cifra-media'),

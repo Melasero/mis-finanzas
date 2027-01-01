@@ -158,3 +158,8 @@ button.principal.bot-parar { background: var(--rojo); border-color: var(--rojo);
 .bot .bot-rachas { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--e2); text-align: center; }
 .bot-rachas li { display: flex; flex-direction: column; padding: var(--e3) var(--e1); border-radius: var(--r2); background: var(--hoja); }
 .bot-rachas .suave { font-size: .75rem; line-height: 1.3333; }
+/* spans dentro de un botón: un div ahí no es HTML válido */
+.bot-barra { display: block; }
+.bot-posicion { display: block; width: 100%; min-height: 56px; padding: 0; border: 0; border-radius: 0; background: none; color: inherit; text-align: left; font-weight: inherit; }
+.bot-historia .barra-relleno { background: var(--bien); opacity: .8; }
+.bot-historia .barra-relleno.negativa { background: var(--rojo); }

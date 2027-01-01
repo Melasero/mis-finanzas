@@ -1,5 +1,5 @@
 // Al publicar cambios, sube VERSION: así el celular descarga la app nueva.
-const VERSION = 24;
+const VERSION = 25;
 const CACHE = 'misfinanzas-' + VERSION;
 const ARCHIVOS = ['./', 'index.html', 'estilos.css', 'app.js', 'finanzas.js', 'importar.js', 'iconos.js', 'manifest.webmanifest',
   'graficas.js', 'graficas.css', 'bot-vista.js', 'bot.css',

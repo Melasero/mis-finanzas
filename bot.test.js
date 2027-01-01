@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { validarEnlace, validarRespuesta, conservar, resumen, ordenarBots, hace, tapar, camino, gestoBot, validarNoticias, validarNube, validarLlave, elegirFuentes, listoParaOperar } from './bot-vista.js';
+import { validarEnlace, validarRespuesta, conservar, resumen, ordenarBots, hace, tapar, camino, gestoBot, validarNoticias, validarNube, validarLlave, elegirFuentes, listoParaOperar, movimientosCartera, HISTORIA } from './bot-vista.js';
 
 const TOKEN = 'token_inventado-de_prueba_123456';
 
@@ -318,4 +318,16 @@ test('un bot de la nube no espera a la PC en «¿Listo para operar?»', () => {
   assert.equal(ver(5).items.at(-1).texto, 'La nube revisó hace 5 h');
   assert.deepEqual(ver(25).fallos.map(f => f.texto), ['La nube no revisa desde hace 1 día']);
   assert.equal(ver(5, null).titulo, 'Hay algo sin comprobar');
+});
+
+test('qué movió la cartera: cruza por nombre y no cuenta precios malos', () => {
+  const s = (nombre, cambio_pct, desactualizado = false) => ({ nombre, cambio_pct, desactualizado });
+  const b = (posiciones, simbolos) => ({ cuenta: { datos: { posiciones } }, simbolos });
+  const p = (nombre, valor) => ({ nombre, valor, ganancia: null });
+  const m = movimientosCartera(b([p('A', 101), p('B', 90), p('C', 50), p('D', 10)], [s('A', 1), s('B', -10), s('C', 5, true), s('D', -100)]));
+  assert.deepEqual(m.filas.map(f => f.nombre), ['B', 'A']);
+  assert.ok(Math.abs(m.total + 9) < 1e-9);
+  assert.equal(m.faltan, 2);
+  assert.equal(movimientosCartera(b([p('A', 1)], [s('A', null)])), null);
+  for (const x of Object.values(HISTORIA)) assert.equal(x.anios.length, 21);
 });
