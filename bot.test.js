@@ -172,7 +172,7 @@ test('laboratorio, disciplina, cambio y depósito: opcionales; lo inválido qued
     for (const k of Object.keys(nuevos)) assert.equal(viejo[k], null);
   }
   const malos = {
-    laboratorio: ['x', [], laboratorio({ dia: 1.5 }), laboratorio({ capital: 0 }), laboratorio({ estrategias: [estrategia({ id: 'otra' })] }),
+    laboratorio: ['x', [], laboratorio({ dia: 1.5 }), laboratorio({ capital: 0 }), laboratorio({ estrategias: [estrategia({ id: 7 })] }), laboratorio({ estrategias: Array(31).fill(estrategia()) }),
       laboratorio({ estrategias: [estrategia({ valor: Infinity })] }), laboratorio({ estrategias: [estrategia({ regla: 'x'.repeat(601) })] }),
       laboratorio({ estrategias: [estrategia({ evolucion: Array(201).fill(['a', 1]) })] }), laboratorio({ resumenes: Array(31).fill(laboratorio().resumenes[0]) }),
       laboratorio({ incidencias: null })],
@@ -188,6 +188,16 @@ test('laboratorio, disciplina, cambio y depósito: opcionales; lo inválido qued
       for (const k of Object.keys(nuevos)) if (k !== campo) assert.notEqual(x[k], null);
     }
   }
+});
+
+test('laboratorio: 7 carteras viejas, 8 con la mezcla y un id desconocido que se ignora', () => {
+  const de = ids => validarNube({ generado: 1, laboratorio: laboratorio({ estrategias: ids.map(id => estrategia({ id })) }) }).laboratorio;
+  const siete = ['estable', 'crecimiento', 'impulso', 'spy', 'cripto_cruce', 'cripto_ruptura', 'btc'];
+  assert.deepEqual(de(siete).estrategias.map(e => e.id), siete);
+  assert.deepEqual(de([...siete, 'mezcla']).estrategias.map(e => e.id), [...siete, 'mezcla']);
+  assert.deepEqual(de([...siete, 'mezcla', 'futura']).estrategias.map(e => e.id), [...siete, 'mezcla']);
+  const nueva = laboratorio({ estrategias: [estrategia({ id: 'mezcla', desde: '11/01/2027' })] });
+  assert.equal(validarNube({ generado: 1, laboratorio: nueva }).laboratorio.estrategias[0].desde, '11/01/2027');
 });
 
 const criptoNube = {

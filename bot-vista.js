@@ -119,7 +119,8 @@ function validarCripto(crudo) {
 
 const entero = v => (Number.isInteger(v) && v >= 0 ? v : mal());
 const positivo = v => (numero(v) > 0 ? v : mal());
-const ESTRATEGIAS = ['estable', 'crecimiento', 'impulso', 'spy', 'cripto_cruce', 'cripto_ruptura', 'btc'];
+const ESTRATEGIAS = ['estable', 'crecimiento', 'impulso', 'spy', 'cripto_cruce', 'cripto_ruptura', 'btc', 'mezcla'];
+const TOPE_ESTRATEGIAS = 30; // holgura: una cartera que esta versión no conoce se ignora, no tumba el laboratorio
 
 function validarLaboratorio(crudo) {
   const l = objeto(crudo), i = objeto(l.incidencias);
@@ -127,17 +128,17 @@ function validarLaboratorio(crudo) {
     inicio: cadena(l.inicio), primer_balance: cadena(l.primer_balance), fin: cadena(l.fin),
     dia: entero(l.dia), dias_total: entero(l.dias_total), terminado: logico(l.terminado),
     capital: positivo(l.capital), revision: quiza(l.revision, cadena), aviso: quiza(l.aviso, cadena),
-    estrategias: lista(l.estrategias, ESTRATEGIAS.length, e => ({
-      id: uno(ESTRATEGIAS)(objeto(e).id), nombre: cadena(e.nombre), tipo: uno(['fondos', 'cripto'])(e.tipo), referencia: logico(e.referencia),
+    estrategias: lista(l.estrategias, TOPE_ESTRATEGIAS, objeto).filter(e => typeof e.id !== 'string' || ESTRATEGIAS.includes(e.id)).map(e => ({
+      id: uno(ESTRATEGIAS)(e.id), nombre: cadena(e.nombre), tipo: uno(['fondos', 'cripto'])(e.tipo), referencia: logico(e.referencia),
       estado: uno(['esperando', 'activa', 'detenida'])(e.estado), detenida_el: quiza(e.detenida_el, cadena),
       valor: numero(e.valor), ganancia_pct: numero(e.ganancia_pct), caida_pct: numero(e.caida_pct),
       freno_pct: quiza(e.freno_pct, numero), costes: numero(e.costes), operaciones: entero(e.operaciones),
-      tiene: lista(e.tiene, 40, cadena), regla: cadena(e.regla),
+      tiene: lista(e.tiene, 40, cadena), regla: cadena(e.regla), ...(e.desde && { desde: cadena(e.desde) }),
       evolucion: lista(e.evolucion, 200, p => (Array.isArray(p) && p.length === 2 ? [cadena(p[0]), numero(p[1])] : mal())),
     })),
     resumenes: lista(l.resumenes, 30, r => ({
       semana: cadena(objeto(r).semana),
-      ranking: lista(r.ranking, ESTRATEGIAS.length, p => ({
+      ranking: lista(r.ranking, TOPE_ESTRATEGIAS, p => ({
         id: cadena(objeto(p).id), nombre: cadena(p.nombre), tipo: cadena(p.tipo), valor: numero(p.valor),
         semana_pct: numero(p.semana_pct), ganancia_pct: numero(p.ganancia_pct), caida_pct: numero(p.caida_pct),
       })),
@@ -1210,6 +1211,7 @@ export function crearBot({ h, $, abrirHoja, cerrarHoja, toast, formulario, campo
   function contra(e, ref) {
     if (e.referencia) return 'Referencia: comprar y no tocar';
     if (!ref) return null;
+    if (e.desde) return `Empezó el ${e.desde}, después: no se compara`;
     const puntos = Math.round((e.ganancia_pct - ref.ganancia_pct) * 10) / 10;
     return `${signo(puntos)}${Math.abs(puntos).toFixed(1)} puntos contra ${ref.nombre}`;
   }
