@@ -1,4 +1,5 @@
-// El bot de trading de la PC: se lee y se maneja por la red de la casa. Nada de lo que llega se pinta sin validar.
+// Los bots de la PC se leen y manejan por la red de la casa; los de la nube, por GitHub. Son independientes.
+// Nada de lo que llega se pinta sin validar.
 import { curva } from './graficas.js';
 import { parsearMonto } from './finanzas.js';
 
@@ -7,6 +8,17 @@ const CLAVE = 'misfinanzas-bot';
 const ESPERA_GET = 15000, ESPERA_POST = 70000;
 const PRONTO = 4000, INTENTOS = 5; // mientras un bot responde «Cargando…»
 const CADA = 15000;
+const CLAVE_NUBE = 'misfinanzas-nube';
+const GITHUB = 'https://api.github.com/repos/Melasero/mis-bots/';
+const NUEVA_LLAVE = 'https://github.com/settings/personal-access-tokens/new';
+const CADA_NUBE = 300_000, CADA_ORDEN = 10_000, TOPE_ORDEN = 180_000, VIEJO = 86_400_000;
+const FALLOS_NUBE = {
+  401: 'La llave venció o está mal copiada.',
+  403: 'La llave no tiene permiso para mis-bots (o GitHub pide esperar un rato).',
+  404: 'La llave no tiene permiso para mis-bots.',
+};
+const textoNube = e => FALLOS_NUBE[e?.message] ?? (e?.message === 'respuesta rara' || e instanceof SyntaxError
+  ? 'No entiendo lo que dejó la nube.' : 'No pude llegar a la nube. ¿Tienes internet?');
 const TOPE = 500_000; // caracteres; la respuesta real pesa unas decenas de miles
 const ALPACA = 'https://app.alpaca.markets/';
 const CADA_NOTICIAS = 900_000, PRONTO_NOTICIAS = 5000;
@@ -23,6 +35,11 @@ export function validarEnlace(texto) {
   const [a, b] = octetos.map(Number);
   const privada = a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || octetos.join('.') === '127.0.0.1';
   return privada ? enlace : null;
+}
+
+export function validarLlave(texto) {
+  const llave = typeof texto === 'string' ? texto.trim() : '';
+  return /^github_pat_[A-Za-z0-9_]{20,300}$/.test(llave) ? llave : null;
 }
 
 const mal = () => { throw new Error('respuesta rara'); };
@@ -99,10 +116,76 @@ function validarCripto(crudo) {
   }
 }
 
+const entero = v => (Number.isInteger(v) && v >= 0 ? v : mal());
+const positivo = v => (numero(v) > 0 ? v : mal());
+const ESTRATEGIAS = ['estable', 'crecimiento', 'impulso', 'spy', 'cripto_cruce', 'cripto_ruptura', 'btc'];
+
+function validarLaboratorio(crudo) {
+  const l = objeto(crudo), i = objeto(l.incidencias);
+  return {
+    inicio: cadena(l.inicio), primer_balance: cadena(l.primer_balance), fin: cadena(l.fin),
+    dia: entero(l.dia), dias_total: entero(l.dias_total), terminado: logico(l.terminado),
+    capital: positivo(l.capital), revision: quiza(l.revision, cadena), aviso: quiza(l.aviso, cadena),
+    estrategias: lista(l.estrategias, ESTRATEGIAS.length, e => ({
+      id: uno(ESTRATEGIAS)(objeto(e).id), nombre: cadena(e.nombre), tipo: uno(['fondos', 'cripto'])(e.tipo), referencia: logico(e.referencia),
+      estado: uno(['esperando', 'activa', 'detenida'])(e.estado), detenida_el: quiza(e.detenida_el, cadena),
+      valor: numero(e.valor), ganancia_pct: numero(e.ganancia_pct), caida_pct: numero(e.caida_pct),
+      freno_pct: quiza(e.freno_pct, numero), costes: numero(e.costes), operaciones: entero(e.operaciones),
+      tiene: lista(e.tiene, 40, cadena), regla: cadena(e.regla),
+      evolucion: lista(e.evolucion, 200, p => (Array.isArray(p) && p.length === 2 ? [cadena(p[0]), numero(p[1])] : mal())),
+    })),
+    resumenes: lista(l.resumenes, 30, r => ({
+      semana: cadena(objeto(r).semana),
+      ranking: lista(r.ranking, ESTRATEGIAS.length, p => ({
+        id: cadena(objeto(p).id), nombre: cadena(p.nombre), tipo: cadena(p.tipo), valor: numero(p.valor),
+        semana_pct: numero(p.semana_pct), ganancia_pct: numero(p.ganancia_pct), caida_pct: numero(p.caida_pct),
+      })),
+      aprendido: lista(r.aprendido, 100, cadena), incidencias: lista(r.incidencias, 100, cadena),
+    })),
+    incidencias: { errores: entero(i.errores), alpaca: entero(i.alpaca), horas_apagada: numero(i.horas_apagada) },
+  };
+}
+
+// Lo que un panel viejo no trae, o llega mal, queda en null sin tumbar lo demás.
+const opcional = (v, f) => { try { return quiza(v, f); } catch { return null; } };
+
+const validarDisciplina = d => ({ dias: entero(objeto(d).dias), desde: cadena(d.desde), motivo: cadena(d.motivo) });
+const validarCambio = c => ({ usdpen: positivo(objeto(c).usdpen) });
+
+// datos.json, lo que deja la nube tras cada revisión.
+export function validarNube(crudo) {
+  const n = objeto(crudo);
+  return {
+    generado: positivo(entero(n.generado)), cripto: validarCripto(n.cripto),
+    laboratorio: opcional(n.laboratorio, validarLaboratorio),
+    cambio: opcional(n.cambio, validarCambio),
+    disciplina: opcional(n.disciplina, validarDisciplina),
+  };
+}
+
+// De dónde sale cada cosa. La disciplina es la peor de las dos.
+export function elegirFuentes(panel, nube) {
+  const de = k => (nube?.[k] ? { fuente: 'nube', dato: nube[k] } : panel?.[k] ? { fuente: 'panel', dato: panel[k] } : null);
+  return {
+    cripto: de('cripto'), laboratorio: de('laboratorio'),
+    cambio: nube?.cambio ?? panel?.cambio ?? null,
+    deposito: panel?.deposito ?? null,
+    disciplina: [panel?.disciplina, nube?.disciplina].filter(Boolean).sort((a, b) => a.dias - b.dias)[0] ?? null,
+  };
+}
+
 export function validarRespuesta(crudo) {
   const bots = lista(objeto(crudo).bots, 2, validarBot);
   if (!bots.length || new Set(bots.map(b => b.id)).size !== bots.length) mal();
-  return { bots, cripto: validarCripto(crudo.cripto) };
+  return {
+    bots, cripto: validarCripto(crudo.cripto),
+    laboratorio: opcional(crudo.laboratorio, validarLaboratorio),
+    disciplina: opcional(crudo.disciplina, validarDisciplina),
+    cambio: opcional(crudo.cambio, validarCambio),
+    deposito: opcional(crudo.deposito, d => ({
+      usd: positivo(objeto(d).usd), dia: Number.isInteger(d.dia) && d.dia >= 1 && d.dia <= 31 ? d.dia : mal(),
+    })),
+  };
 }
 
 // Noticias: texto de internet. Lo que no cuadra se descarta, titular por titular.
@@ -224,7 +307,7 @@ const estadoDe = b => (cargando(b) ? ['gris', 'Cargando…'] : ESTADOS[b.error !
 // El gesto de la chica según el tono de la portada: sin datos o parado duerme, un problema la preocupa.
 export const gestoBot = (tono, b) => (tono === 'gris' || (b.error === null && b.estado === 'parado') ? 'dormida' : tono === 'bien' ? 'feliz' : 'preocupada');
 
-export function crearBot({ h, $, abrirHoja, cerrarHoja, toast, formulario, campo, plural, oculto, repintar, mostrar, visible, chica }) {
+export function crearBot({ h, $, abrirHoja, cerrarHoja, toast, formulario, campo, plural, oculto, repintar, mostrar, visible, chica, tarjetas }) {
   let conexion = null;      // { url, ultimo, momento }
   let enLinea = null;       // null: todavía no se sabe
   let fallo = '';
@@ -238,6 +321,13 @@ export function crearBot({ h, $, abrirHoja, cerrarHoja, toast, formulario, campo
   let intentos = 0, reloj = 0, intento = 0;
   let mercado = null;       // { url, datos }: las noticias no se guardan en el celular
   let pidiendoNoticias = null, proximasNoticias = 0, intentosNoticias = 0, relojNoticias = 0;
+  let nube = null;          // { llave, ultimo, momento }: la llave no sale de aquí ni de localStorage
+  let falloNube = '';
+  let pedidoNube = null, intentoNube = 0;
+  let orden = null;         // parar o reanudar en la nube: { estado: 'enviando' | 'esperando' | 'fin', texto, parado, antes, limite }
+  let relojOrden = 0;
+
+  const fuentes = () => elegirFuentes(conexion?.ultimo, nube?.ultimo);
 
   const dinero = n => (oculto() ? '$ ••••' : `${n < 0 ? '−' : ''}$${miles.format(Math.abs(n))}`);
   const conSigno = n => (oculto() ? '$ ••••' : `${signo(n)}$${miles.format(Math.abs(n))}`);
@@ -245,6 +335,7 @@ export function crearBot({ h, $, abrirHoja, cerrarHoja, toast, formulario, campo
 
   // ---------- guardado y red ----------
   function cargar() {
+    cargarNube();
     soltar();
     conexion = null;
     enLinea = null;
@@ -265,12 +356,109 @@ export function crearBot({ h, $, abrirHoja, cerrarHoja, toast, formulario, campo
     pedido?.abort();
     pedido = null;
   }
-  function borrar() {
+  function borrarPC() {
     soltar();
     conexion = null;
     enLinea = null;
     elegido = null;
     try { localStorage.removeItem(CLAVE); } catch { /* sin memoria no hay nada que borrar */ }
+  }
+  function borrar() {
+    borrarPC();
+    borrarNube();
+  }
+
+  // ---------- la nube ----------
+  function soltarNube() {
+    pedidoNube?.abort();
+    pedidoNube = null;
+  }
+  function olvidarOrden() {
+    clearInterval(relojOrden);
+    orden = null;
+  }
+  function cargarNube() {
+    const antes = nube?.llave;
+    soltarNube();
+    nube = null;
+    falloNube = '';
+    try {
+      const c = JSON.parse(localStorage.getItem(CLAVE_NUBE));
+      const llave = validarLlave(c?.llave);
+      if (llave) {
+        nube = { llave, ultimo: null, momento: 0 };
+        if (Number.isFinite(c.momento)) nube = { llave, ultimo: validarNube(c.ultimo), momento: c.momento };
+      }
+    } catch { /* memoria bloqueada o dañada: se sigue sin lo guardado */ }
+    if (nube?.llave !== antes) olvidarOrden();
+  }
+  function guardarNube() {
+    try { localStorage.setItem(CLAVE_NUBE, JSON.stringify(nube)); } catch {
+      toast('No pude guardar en tu celular. La nube dura hasta que cierres la app.');
+    }
+  }
+  function borrarNube() {
+    soltarNube();
+    olvidarOrden();
+    nube = null;
+    falloNube = '';
+    try { localStorage.removeItem(CLAVE_NUBE); } catch { /* sin memoria no hay nada que borrar */ }
+  }
+
+  // Es internet: sin permiso de red local. Los errores solo llevan el código, nunca la llave.
+  async function github(llave, control, ruta, cuerpo) {
+    const reloj = setTimeout(() => control.abort(), ESPERA_GET);
+    try {
+      const res = await fetch(GITHUB + ruta, {
+        cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer', signal: control.signal,
+        headers: {
+          Accept: cuerpo ? 'application/vnd.github+json' : 'application/vnd.github.raw+json',
+          Authorization: `Bearer ${llave}`, 'X-GitHub-Api-Version': '2022-11-28',
+        },
+        ...(cuerpo && { method: 'POST', body: JSON.stringify(cuerpo) }),
+      });
+      if (!res.ok) throw new Error(String(res.status));
+      if (cuerpo) return '';
+      const texto = await res.text();
+      return texto.length > TOPE ? mal() : texto;
+    } finally {
+      clearTimeout(reloj);
+    }
+  }
+  const leerNube = (llave, control) => github(llave, control, 'contents/datos.json').then(t => validarNube(JSON.parse(t)));
+
+  function pedirNube() {
+    if (!nube || pedidoNube) return;
+    const control = pedidoNube = new AbortController();
+    const { llave } = nube;
+    intentoNube = Date.now();
+    leerNube(llave, control).then(datos => {
+      if (pedidoNube !== control) return;
+      nube = { llave, ultimo: datos, momento: Date.now() };
+      falloNube = '';
+      guardarNube();
+    }, e => {
+      if (pedidoNube === control) falloNube = textoNube(e);
+    }).then(() => {
+      if (pedidoNube !== control) return;
+      pedidoNube = null;
+      revisarOrden();
+      refrescar();
+    });
+  }
+
+  function revisarOrden() {
+    if (orden?.estado !== 'esperando') return;
+    const u = nube?.ultimo;
+    const hecho = u && u.generado > orden.antes && u.cripto?.parado === orden.parado;
+    if (!hecho && Date.now() < orden.limite) return;
+    clearInterval(relojOrden);
+    orden = {
+      estado: 'fin',
+      texto: hecho ? `Hecho: el bot de cripto quedó ${orden.parado ? 'parado' : 'reanudado'}.`
+        : 'No pude confirmar que la nube lo hiciera. No lo des por hecho: mira más tarde.',
+    };
+    toast(orden.texto);
   }
 
   async function llamar(url, control, cuerpo) {
@@ -359,7 +547,9 @@ export function crearBot({ h, $, abrirHoja, cerrarHoja, toast, formulario, campo
 
   // Repinta solo si algo visible cambió, sin mover la página ni perder el foco.
   function huella() {
-    return JSON.stringify([enLinea, permiso, fallo, atrasados, oculto(), conexion && hace(conexion.momento), conexion?.ultimo, mercado],
+    const g = nube?.ultimo && nube.ultimo.generado * 1000;
+    return JSON.stringify([enLinea, permiso, fallo, atrasados, oculto(), conexion && hace(conexion.momento), conexion?.ultimo, mercado,
+      Boolean(nube), nube?.ultimo, g && hace(g), falloNube, orden?.estado, orden?.texto],
       (k, v) => (k === 'actualizado' ? undefined : v));
   }
   function refrescar() {
@@ -375,6 +565,8 @@ export function crearBot({ h, $, abrirHoja, cerrarHoja, toast, formulario, campo
 
   async function entrar() {
     entrando = true;
+    if (orden?.estado === 'fin') orden = null;
+    pedirNube();
     await mirarPermiso();
     if (permiso === 'prompt' || permiso === 'denied') refrescar();
     else pedir();
@@ -388,6 +580,7 @@ export function crearBot({ h, $, abrirHoja, cerrarHoja, toast, formulario, campo
   }
   setInterval(() => {
     if (visible() !== 'bot' || document.hidden || $('#hoja').open) return;
+    if (Date.now() - intentoNube >= CADA_NUBE) pedirNube();
     // sin nombre de permiso, solo se sigue sondeando si ya se logró conectar
     if (permiso === 'granted' || (permiso === null && enLinea)) pedir();
     else refrescar();
@@ -441,6 +634,8 @@ export function crearBot({ h, $, abrirHoja, cerrarHoja, toast, formulario, campo
         paso('wifi', 'Mismo wifi', 'El celular y la PC en la red de tu casa.'),
         paso('enlace', 'Abre el panel del bot', 'Toca «Conectar con Mis Finanzas».')),
       h('details', { class: 'bot-pegar' }, h('summary', { 'data-bot': 'pegar' }, 'Pegar el enlace'), formEnlace()),
+      nube ? [h('p', { class: 'suave bot-nota' }, 'La nube ya está conectada: mira Cripto y Lab.'), enlaceConexion()]
+        : botones(botonNube()),
     ];
   }
 
@@ -521,14 +716,116 @@ export function crearBot({ h, $, abrirHoja, cerrarHoja, toast, formulario, campo
         aviso, botones(cancelar(), boton)));
   }
 
+  const botonNube = (rotulo = 'Conectar la nube') => h('button', { type: 'button', class: 'principal', 'data-bot': 'nube', onclick: hojaLlave }, rotulo);
+  const enlaceConexion = () => h('button', { type: 'button', class: 'enlace bot-conexion', 'data-bot': 'conexion', onclick: hojaConexion }, 'Conexión');
+
+  // La llave se comprueba leyendo la nube antes de guardarla.
+  function hojaLlave() {
+    const control = new AbortController();
+    const filas = campo('llave', 'Pega aquí la llave', { type: 'password', autocomplete: 'off', maxlength: 400, autocapitalize: 'off', spellcheck: 'false' });
+    const entrada = filas[1];
+    const aviso = h('p', { class: 'bot-envio', role: 'status' });
+    const boton = h('button', { class: 'principal' }, 'Conectar');
+    const form = h('form', {
+      novalidate: true,
+      onsubmit: ev => {
+        ev.preventDefault();
+        if (boton.disabled) return;
+        const llave = validarLlave(entrada.value);
+        if (!llave) {
+          aviso.textContent = 'Eso no parece la llave. Empieza con github_pat_: cópiala completa.';
+          return;
+        }
+        boton.disabled = true;
+        aviso.textContent = 'Comprobando…';
+        leerNube(llave, control).then(datos => {
+          if (!form.isConnected || !$('#hoja').open) return; // se cerró la hoja: no se guarda
+          soltarNube();
+          olvidarOrden();
+          nube = { llave, ultimo: datos, momento: Date.now() };
+          intentoNube = Date.now();
+          falloNube = '';
+          guardarNube();
+          entrada.value = '';
+          cerrarHoja();
+          toast('Nube conectada');
+          repintar();
+        }, e => {
+          boton.disabled = false;
+          aviso.textContent = `${textoNube(e)} No la guardé.`;
+        });
+      },
+    }, filas, aviso, botones(cancelar(), boton));
+    abrirHoja('Conectar la nube',
+      enlaceFuera(NUEVA_LLAVE, { class: 'boton bot-abrir' }, 'Abrir GitHub'),
+      h('ol', { class: 'bot-receta' }, [
+        'Nombre: «Mis Finanzas».',
+        'Vencimiento (Expiration): el más largo que ofrezca.',
+        'Marca «Only select repositories» y elige mis-bots.',
+        'En permisos: «Contents» = Read-only y «Actions» = Read and write.',
+        'Toca «Generate token», copia la llave y pégala aquí.',
+      ].map(t => h('li', {}, t))),
+      h('p', { class: 'bot-cripto-aviso' }, 'No la mandes por ningún chat. Solo sirve para mis-bots.'),
+      form);
+  }
+
   function hojaConexion() {
-    const olvidar = () => abrirHoja('¿Olvidar la conexión?',
-      h('p', {}, 'Este celular dejará de ver el bot. El bot sigue funcionando en tu PC.'),
-      botones(cancelar(), h('button', { type: 'button', class: 'peligro', onclick: () => { borrar(); cerrarHoja(); repintar(); } }, 'Olvidar')));
+    const olvidar = (titulo, texto, borrarla) => () => abrirHoja(titulo, h('p', {}, texto),
+      botones(cancelar(), h('button', { type: 'button', class: 'peligro', onclick: () => { borrarla(); cerrarHoja(); repintar(); } }, 'Olvidar')));
+    const bloque = (titulo, ...hijos) => h('section', { class: 'bot-modulo' }, h('h3', {}, titulo), hijos);
     abrirHoja('Conexión',
-      h('p', { class: 'suave' }, conexion?.momento ? `Última respuesta de tu PC ${hace(conexion.momento)}.` : 'Tu PC todavía no ha respondido.'),
-      formEnlace(),
-      botones(h('button', { type: 'button', class: 'peligro', onclick: olvidar }, 'Olvidar conexión')));
+      bloque('Tu PC',
+        h('p', { class: 'suave' }, conexion?.momento ? `Última respuesta de tu PC ${hace(conexion.momento)}.` : 'Tu PC todavía no ha respondido.'),
+        formEnlace(),
+        conexion && botones(h('button', {
+          type: 'button', class: 'peligro',
+          onclick: olvidar('¿Olvidar la conexión?', 'Este celular dejará de ver el bot. El bot sigue funcionando en tu PC.', borrarPC),
+        }, 'Olvidar conexión'))),
+      bloque('La nube', nube ? [
+        h('p', { class: 'suave' }, nube.ultimo ? `La nube revisó ${hace(nube.ultimo.generado * 1000)}.` : 'La nube todavía no ha respondido.'),
+        falloNube && h('p', {}, falloNube),
+        botones(h('button', { type: 'button', onclick: hojaLlave }, 'Cambiar la llave'),
+          h('button', {
+            type: 'button', class: 'peligro',
+            onclick: olvidar('¿Olvidar la nube?', 'Este celular borrará la llave y dejará de ver la nube. Los bots siguen funcionando.', borrarNube),
+          }, 'Olvidar la nube')),
+      ] : [h('p', { class: 'suave' }, 'Cripto y Lab sin depender de tu PC.'), botones(botonNube())]));
+  }
+
+  // Parar o reanudar por la nube: «recibido» no es «hecho», se confirma leyendo datos.json.
+  function hojaOrden(parar) {
+    const rotulo = parar ? 'Parar el bot' : 'Reanudar el bot';
+    const aviso = h('p', { class: 'bot-envio', role: 'status' });
+    const boton = h('button', { class: parar ? 'principal bot-parar' : 'principal' }, rotulo);
+    const enviar = ev => {
+      ev.preventDefault();
+      if (!nube?.ultimo || (orden && orden.estado !== 'fin')) return;
+      const mia = orden = { estado: 'enviando', texto: 'Enviando…', parado: parar, antes: nube.ultimo.generado };
+      boton.disabled = true;
+      aviso.textContent = mia.texto;
+      github(nube.llave, new AbortController(), 'actions/workflows/bots.yml/dispatches', { ref: 'main', inputs: { accion: parar ? 'parar' : 'reanudar' } }).then(() => {
+        if (orden !== mia) return;
+        Object.assign(mia, { estado: 'esperando', texto: 'Enviado. La nube tarda uno o dos minutos.', limite: Date.now() + TOPE_ORDEN });
+        relojOrden = setInterval(pedirNube, CADA_ORDEN);
+        if (boton.isConnected && $('#hoja').open) cerrarHoja();
+        toast(mia.texto);
+        refrescar();
+      }, e => {
+        if (orden !== mia) return;
+        orden = null;
+        boton.disabled = false;
+        const texto = e?.message === '403' || e?.message === '404' ? 'La llave no tiene permiso para parar o reanudar. «Actions» debe estar en «Read and write».'
+          : FALLOS_NUBE[e?.message] ?? 'No sé si llegó: revisa tu internet e inténtalo de nuevo.';
+        aviso.textContent = texto;
+        if (!boton.isConnected || !$('#hoja').open) toast(texto);
+        refrescar();
+      });
+    };
+    abrirHoja(`${parar ? 'Parar' : 'Reanudar'} · Bot de cripto`,
+      h('form', { novalidate: true, onsubmit: enviar },
+        h('p', {}, parar ? 'Bot de cripto no comprará ni venderá nada hasta que lo reanudes.' : 'Bot de cripto volverá a revisar y operar en su próximo turno.'),
+        h('p', { class: 'suave' }, parar ? 'Lo que tiene se queda. Su freno de seguridad tampoco actuará.' : 'Si lo detuvo el freno de seguridad, esto lo libera.'),
+        aviso, botones(cancelar(), boton)));
   }
 
   const hojaTexto = (titulo, ...parrafos) => abrirHoja(titulo, parrafos);
@@ -558,6 +855,26 @@ export function crearBot({ h, $, abrirHoja, cerrarHoja, toast, formulario, campo
     if (permiso === 'prompt') return h('div', { class: 'bot-red' }, h('p', { class: 'suave' }, 'Chrome te pedirá permiso para la red local.'), boton('Actualizar'));
     return null;
   }
+
+  function estadoNube() {
+    if (!nube || !falloNube) return null;
+    const conLlave = /llave/.test(falloNube);
+    return h('div', { class: 'bot-red' },
+      h('p', {}, falloNube, nube.ultimo && ` Datos de ${hace(nube.ultimo.generado * 1000)}.`),
+      botones(h('button', { type: 'button', class: conLlave ? null : 'principal', 'data-bot': 'pedir', onclick: () => { pedirNube(); toast('Buscando en la nube…'); } }, 'Reintentar'),
+        conLlave && botonNube('Cambiar la llave')));
+  }
+  // El estado que se muestra es el de la fuente del dato.
+  const estadoDeFuente = fuente => (fuente === 'nube' || (!fuente && nube) ? estadoNube() : conexion && estadoRed());
+  function sinRevisar(fuente) {
+    const g = fuente === 'nube' && nube.ultimo.generado * 1000;
+    return g && Date.now() - g > VIEJO && h('p', { class: 'bot-cripto-aviso' }, `La nube no revisa desde ${hace(g)}.`);
+  }
+  const sinDatos = (deLaNube, delPanel) => [
+    h('p', { class: 'suave' }, nube ? deLaNube : !conexion ? 'Para verlo, conecta la nube.'
+      : !conexion.ultimo ? 'Todavía no hay datos de tu PC.' : delPanel),
+    !nube && botones(botonNube()),
+  ];
 
   function manejo(b, sinRed) {
     const parado = b.estado === 'parado';
@@ -730,12 +1047,11 @@ export function crearBot({ h, $, abrirHoja, cerrarHoja, toast, formulario, campo
   function conectado() {
     const datos = conexion.ultimo;
     const sinRed = enLinea !== true;
-    const enlaceConexion = h('button', { type: 'button', class: 'enlace bot-conexion', 'data-bot': 'conexion', onclick: hojaConexion }, 'Conexión');
     if (!datos) {
       return [h('header', { class: 'bot-portada gris' },
         chica('dormida', 'media'),
         h('h1', {}, enLinea === false || permiso === 'denied' || permiso === 'prompt' ? 'Sin datos todavía' : 'Buscando tu PC…'),
-        estadoRed()), enlaceConexion];
+        estadoRed()), enlaceConexion()];
     }
     const bots = ordenarBots(datos.bots);
     const actual = bots.find(b => b.id === elegido) ?? bots[0];
@@ -759,7 +1075,7 @@ export function crearBot({ h, $, abrirHoja, cerrarHoja, toast, formulario, campo
       h('div', { class: sinRed && enLinea === false ? 'bot-detalle viejo' : 'bot-detalle' }, detalle(actual, sinRed)),
       hoyMercado(),
       caminoReal(bots),
-      enlaceConexion,
+      enlaceConexion(),
     ];
   }
 
@@ -767,7 +1083,7 @@ export function crearBot({ h, $, abrirHoja, cerrarHoja, toast, formulario, campo
     const clase = entrando ? 'bot entra' : 'bot';
     entrando = false;
     pintado = huella();
-    return [h('div', { class: clase }, conexion ? conectado() : sinConectar(), misCuentas())];
+    return [h('div', { class: clase }, conexion ? conectado() : sinConectar(), tarjetas(fuentes()), misCuentas())];
   }
 
   function mosaico() {
@@ -795,7 +1111,10 @@ export function crearBot({ h, $, abrirHoja, cerrarHoja, toast, formulario, campo
     return d;
   }
 
-  function datosCripto(c, sinRed) {
+  function datosCripto(c, fuente) {
+    const deNube = fuente === 'nube';
+    const sinRed = !deNube && enLinea !== true;
+    const apagado = deNube ? Boolean(orden && orden.estado !== 'fin') : sinRed;
     const nombre = { BTC: 'Bitcoin', ETH: 'Ethereum' };
     const pct = n => h('span', { class: sentido(n) }, `${flecha(n)} ${porciento(n)}`);
     return [
@@ -818,25 +1137,127 @@ export function crearBot({ h, $, abrirHoja, cerrarHoja, toast, formulario, campo
         : h('p', { class: 'suave' }, 'Todavía no ha comprado ni vendido.')),
       c.revision && h('p', { class: 'suave bot-cuando' }, `Última revisión: ${c.revision}${sinRed ? ` · datos de ${hace(conexion.momento)}` : ''}`),
       h('div', { class: 'bot-manejo' }, botones(h('button', {
-        type: 'button', disabled: sinRed, 'data-bot': c.parado ? 'reanudar' : 'parar',
-        onclick: () => hojaAccion({ id: 'cripto', nombre: 'Bot de cripto', modo: 'simulado' }, c.parado ? 'reanudar' : 'parar'),
+        type: 'button', disabled: apagado, 'data-bot': c.parado ? 'reanudar' : 'parar',
+        onclick: () => (deNube ? hojaOrden(!c.parado)
+          : hojaAccion({ id: 'cripto', nombre: 'Bot de cripto', modo: 'simulado' }, c.parado ? 'reanudar' : 'parar')),
       }, icono(c.parado ? 'seguir' : 'pausa'), c.parado ? 'Reanudar' : 'Parar')),
+        deNube && orden && h('p', { class: 'bot-envio', role: 'status' }, orden.texto),
         sinRed && h('p', { class: 'suave' }, 'Para manejarlo, conéctate con tu PC.')),
     ];
   }
 
   function cripto() {
     pintado = huella();
-    const c = conexion?.ultimo?.cripto;
+    const v = fuentes().cripto;
     return h('section', { class: 'bot bot-cripto' },
       h('h2', {}, 'Bot de cripto · dinero ficticio'),
-      c ? datosCripto(c, enLinea !== true)
-        : h('p', { class: 'suave' }, !conexion ? 'Para verlo, conecta tu PC en la pestaña «Mis bots».'
-          : !conexion.ultimo ? 'Todavía no hay datos de tu PC.' : 'Tu PC todavía no tiene datos del bot de cripto.'),
-      conexion && estadoRed(),
+      sinRevisar(v?.fuente),
+      v ? datosCripto(v.dato, v.fuente)
+        : sinDatos('La nube todavía no tiene datos del bot de cripto.', 'Tu PC todavía no tiene datos del bot de cripto.'),
+      estadoDeFuente(v?.fuente),
       plegado('cripto-bueno', 'Qué tan bueno es',
-        h('p', {}, 'Probado con precios de 2022 a 2026 y costes incluidos: +18 % al año de media, pero llegó a caer 42 %. En 2022 perdió 20 %. En años de gran subida (2023 y 2024) ganó menos que comprar y esperar. Con otras 15 monedas la misma regla perdió dinero desde 2022: por eso solo usa Bitcoin y Ethereum. El pasado no garantiza nada.')));
+        h('p', {}, 'Probado con precios de 2022 a 2026 y costes incluidos: +18 % al año de media, pero llegó a caer 42 %. En 2022 perdió 20 %. En años de gran subida (2023 y 2024) ganó menos que comprar y esperar. Con otras 15 monedas la misma regla perdió dinero desde 2022: por eso solo usa Bitcoin y Ethereum. Esa prueba usó un freno del 50 %; con el de ahora, 35 %, se habría detenido en esa caída. El pasado no garantiza nada.')));
   }
 
-  return { vista, mosaico, cargar, borrar, entrar, conectar, cripto };
+  // ---------- laboratorio ----------
+  const GRUPOS = [['fondos', 'Fondos', 'Comparados con comprar SPY (las 500 grandes de EE. UU.) y no tocar.'],
+    ['cripto', 'Cripto', 'Comparadas con comprar Bitcoin y no tocar.']];
+  const estadoLab = e => (e.estado === 'detenida' ? `Detenida${e.detenida_el ? ` el ${e.detenida_el}` : ''}`
+    : e.estado === 'activa' ? 'Activa' : 'Esperando');
+  const conPct = n => h('span', { class: sentido(n) }, `${flecha(n)} ${porciento(n)}`);
+  function contra(e, ref) {
+    if (e.referencia) return 'Referencia: comprar y no tocar';
+    if (!ref) return null;
+    const puntos = Math.round((e.ganancia_pct - ref.ganancia_pct) * 10) / 10;
+    return `${signo(puntos)}${Math.abs(puntos).toFixed(1)} puntos contra ${ref.nombre}`;
+  }
+
+  function hojaEstrategia(e, ref, capital) {
+    const dato = (titulo, texto) => [h('dt', { class: 'suave' }, titulo), h('dd', {}, texto)];
+    abrirHoja(e.nombre, h('div', { class: 'bot lab-hoja' },
+      h('p', { class: 'suave' }, `${estadoLab(e)} · Dinero ficticio`),
+      cifra(e.valor, 'bot-cifra-media'),
+      variacion(e.valor - capital, e.ganancia_pct),
+      h('p', {}, contra(e, ref)),
+      e.evolucion.length > 1 && curva({
+        puntos: e.evolucion.map(([etiqueta, valor]) => ({ etiqueta, valor, texto: dinero(valor) })),
+        titulo: `Evolución de ${e.nombre}`, color: e.evolucion.at(-1)[1] < e.evolucion[0][1] ? 'var(--rojo)' : 'var(--bien)',
+      }),
+      h('dl', {},
+        dato('Regla', dicho(e.regla)),
+        dato('Qué tiene', e.tiene.length ? e.tiene.map(dicho).join(', ') : 'Nada: está en efectivo.'),
+        dato('Freno', e.freno_pct === null ? 'No tiene freno.' : `Si cae ${e.freno_pct} % desde su mejor momento, pasa a efectivo y se detiene.`),
+        dato('Peor caída', porciento(e.caida_pct)),
+        dato('Costes ya descontados', `${dinero(e.costes)} en comisiones y deslizamiento`),
+        dato('Operaciones', String(e.operaciones)))));
+  }
+
+  function resumenSemana(r) {
+    const textos = (titulo, filas, vacio) => [h('h3', {}, titulo), filas.length
+      ? h('ul', { class: 'lab-textos' }, filas.map(t => h('li', {}, dicho(t)))) : h('p', { class: 'suave' }, vacio)];
+    return [
+      h('ol', { class: 'bot-lista' }, r.ranking.map((p, i) => h('li', {},
+        h('div', { class: 'bot-linea' }, h('strong', {}, `${i + 1}. ${p.nombre}`), h('strong', {}, dinero(p.valor))),
+        h('div', { class: 'lab-menor' }, 'Semana ', conPct(p.semana_pct), ' · total ', conPct(p.ganancia_pct)),
+        h('div', { class: 'suave lab-menor' }, `Peor caída ${porciento(p.caida_pct)}`)))),
+      textos('Qué se aprendió', r.aprendido, 'Nada nuevo esta semana.'),
+      textos('Incidencias', r.incidencias, 'Sin incidencias.'),
+    ];
+  }
+
+  function datosLab(l) {
+    const grupos = GRUPOS.map(([tipo, titulo, explica]) => {
+      const filas = l.estrategias.filter(e => e.tipo === tipo);
+      const ref = filas.find(e => e.referencia);
+      return filas.length > 0 && modulo(titulo, h('p', { class: 'suave lab-menor' }, explica),
+        h('ul', { class: 'bot-lista' }, filas.map(e => h('li', {}, h('button', {
+          type: 'button', class: 'bot-fila lab-fila', 'data-bot': `lab-${e.id}`, onclick: () => hojaEstrategia(e, ref, l.capital),
+        },
+        h('span', { class: 'bot-linea' }, h('strong', {}, e.nombre), h('strong', {}, dinero(e.valor))),
+        h('span', { class: 'bot-linea lab-menor' }, h('span', { class: 'suave' }, estadoLab(e)), conPct(e.ganancia_pct)),
+        h('span', { class: 'suave lab-menor' }, `Peor caída ${porciento(e.caida_pct)}`),
+        h('span', { class: 'suave lab-menor' }, contra(e, ref)))))));
+    });
+    const [ultimo, ...antes] = l.resumenes;
+    const { errores, alpaca, horas_apagada } = l.incidencias;
+    return [
+      (!l.estrategias.length || l.estrategias.every(e => e.estado === 'esperando'))
+        && h('div', { class: 'bot-vacio' }, h('h2', {}, 'Todavía no ha empezado'), h('p', { class: 'suave' }, 'Las estrategias arrancan en la próxima revisión.')),
+      grupos,
+      h('section', { class: 'bot-modulo' }, h('h2', {}, 'Resumen de la semana'),
+        ultimo ? [h('p', { class: 'suave' }, `Semana ${ultimo.semana}`), resumenSemana(ultimo),
+          antes.map(r => plegado(`lab-semana-${r.semana.replace(/[^0-9a-z]/gi, '-')}`, `Semana ${r.semana}`, resumenSemana(r)))]
+          : h('p', { class: 'suave' }, 'El primero sale al cerrar la semana.')),
+      modulo('Registro', h('ul', { class: 'bot-lista' },
+        [['Errores', errores], ['Desconexiones de Alpaca', alpaca], ['Horas sin revisar', horas_apagada]]
+          .map(([nombre, n]) => h('li', { class: 'bot-linea' }, h('span', {}, nombre), h('strong', {}, String(n)))))),
+    ];
+  }
+
+  function lab() {
+    pintado = huella();
+    const v = fuentes().laboratorio;
+    const l = v?.dato;
+    const dia = l && Math.min(l.dia, l.dias_total);
+    return h('div', { class: 'bot bot-lab' },
+      h('section', { class: 'bot-cripto' },
+        h('h2', {}, 'Laboratorio demo'),
+        h('p', { class: 'bot-chip' }, 'Dinero ficticio'),
+        sinRevisar(v?.fuente),
+        l ? [
+          h('p', {}, h('strong', {}, `Día ${dia} de ${l.dias_total}`)),
+          h('progress', { max: l.dias_total || 1, value: dia, 'aria-label': 'Avance de la prueba' }),
+          h('p', { class: 'suave' }, `Primer balance: ${l.primer_balance} · Final: ${l.fin}`),
+          l.terminado && h('p', {}, 'Ya pasó la fecha final. Las estrategias siguen corriendo igual.'),
+          l.aviso && h('p', { class: 'bot-cripto-aviso' }, dicho(l.aviso)),
+          h('p', { class: 'suave lab-menor' }, `Empezó el ${l.inicio} con ${dinero(l.capital)} ficticios por estrategia.`,
+            l.revision && ` Última revisión: ${l.revision}.`, v.fuente === 'panel' && enLinea !== true && ` Datos de ${hace(conexion.momento)}.`),
+        ] : sinDatos('La nube todavía no tiene el laboratorio. Aparecerá cuando empiece.',
+          'Tu PC todavía no tiene el laboratorio. Aparecerá cuando actualices el panel y empiece.'),
+        estadoDeFuente(v?.fuente)),
+      l && datosLab(l),
+      h('p', { class: 'suave bot-nota' }, 'Seis meses sirven para ver cómo se comportan y detectar fallos; no demuestran que una estrategia gane.'));
+  }
+
+  return { vista, mosaico, cargar, borrar, entrar, conectar, cripto, lab };
 }

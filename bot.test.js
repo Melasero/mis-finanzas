@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { validarEnlace, validarRespuesta, conservar, resumen, ordenarBots, hace, tapar, camino, gestoBot, validarNoticias } from './bot-vista.js';
+import { validarEnlace, validarRespuesta, conservar, resumen, ordenarBots, hace, tapar, camino, gestoBot, validarNoticias, validarNube, validarLlave, elegirFuentes } from './bot-vista.js';
 
 const TOKEN = 'token_inventado-de_prueba_123456';
 
@@ -148,4 +148,85 @@ test('la cripto es opcional, va aparte y si viene mal no tumba a los otros bots'
   }
   assert.deepEqual(resumen(de(c).bots), resumen(de(null).bots));
   assert.deepEqual(conservar(de(c), null).cripto, c);
+});
+
+const estrategia = (cambios = {}) => ({
+  id: 'spy', nombre: 'Comprar SPY', tipo: 'fondos', referencia: true, estado: 'detenida', detenida_el: '01/02/2027',
+  valor: 510, ganancia_pct: 2, caida_pct: -3, freno_pct: null, costes: 0.5, operaciones: 1, tiene: ['SPY'], regla: 'comprar y no tocar',
+  evolucion: [['04/01', 500], ['05/01', 510]], ...cambios,
+});
+const laboratorio = (cambios = {}) => ({
+  inicio: '04/01/2027', primer_balance: '04/04/2027', fin: '04/07/2027', dia: 12, dias_total: 181, terminado: false,
+  capital: 500, revision: null, aviso: null, estrategias: [estrategia()],
+  resumenes: [{ semana: '04/01 al 10/01', aprendido: ['algo'], incidencias: [],
+    ranking: [{ id: 'spy', nombre: 'Comprar SPY', tipo: 'fondos', valor: 510, semana_pct: 1, ganancia_pct: 2, caida_pct: -3 }] }],
+  incidencias: { errores: 0, alpaca: 1, horas_apagada: 2.5 }, ...cambios,
+});
+
+test('laboratorio, disciplina, cambio y depósito: opcionales; lo inválido queda en null sin tumbar el resto', () => {
+  const nuevos = { laboratorio: laboratorio(), disciplina: { dias: 3, desde: '01/01/2027', motivo: 'reanudaste' }, cambio: { usdpen: 3.75 }, deposito: { usd: 100, dia: 1 } };
+  const r = validarRespuesta({ bots: [bot()], ...nuevos });
+  for (const k of Object.keys(nuevos)) assert.deepEqual(r[k], nuevos[k]);
+  assert.deepEqual(validarRespuesta(r).laboratorio, nuevos.laboratorio); // lo guardado se vuelve a validar igual
+  for (const viejo of [validarRespuesta({ bots: [bot()] }), validarRespuesta({ bots: [bot()], laboratorio: null, disciplina: null, cambio: null, deposito: null })]) {
+    for (const k of Object.keys(nuevos)) assert.equal(viejo[k], null);
+  }
+  const malos = {
+    laboratorio: ['x', [], laboratorio({ dia: 1.5 }), laboratorio({ capital: 0 }), laboratorio({ estrategias: [estrategia({ id: 'otra' })] }),
+      laboratorio({ estrategias: [estrategia({ valor: Infinity })] }), laboratorio({ estrategias: [estrategia({ regla: 'x'.repeat(601) })] }),
+      laboratorio({ estrategias: [estrategia({ evolucion: Array(201).fill(['a', 1]) })] }), laboratorio({ resumenes: Array(31).fill(laboratorio().resumenes[0]) }),
+      laboratorio({ incidencias: null })],
+    disciplina: [{ dias: -1, desde: 'a', motivo: 'b' }, { dias: '3', desde: 'a', motivo: 'b' }, 7],
+    cambio: [{ usdpen: 0 }, { usdpen: '3.7' }, { usdpen: NaN }],
+    deposito: [{ usd: -1, dia: 1 }, { usd: 100, dia: 32 }, {}],
+  };
+  for (const [campo, valores] of Object.entries(malos)) {
+    for (const malo of valores) {
+      const x = validarRespuesta({ bots: [bot()], ...nuevos, [campo]: malo });
+      assert.equal(x[campo], null, `${campo}: ${JSON.stringify(malo)?.slice(0, 80)}`);
+      assert.equal(x.bots.length, 1);
+      for (const k of Object.keys(nuevos)) if (k !== campo) assert.notEqual(x[k], null);
+    }
+  }
+});
+
+const criptoNube = {
+  capital: 500, valor: 505, ganancia_pct: 1, parado: false, revision: null, aviso: null, monedas: [], operaciones: [], evolucion: [],
+};
+
+test('datos.json de la nube: generado obligatorio y cada parte se valida aparte', () => {
+  const nube = { generado: 1798760000, cripto: criptoNube, laboratorio: laboratorio(), cambio: { usdpen: 3.4 }, disciplina: { dias: 3, desde: '01/01/2027', motivo: 'reanudaste' } };
+  assert.deepEqual(validarNube({ ...nube, extra: 1 }), nube);
+  assert.deepEqual(validarNube(validarNube(nube)), nube);
+  const parcial = { generado: 1, cripto: null, laboratorio: null, cambio: null, disciplina: null };
+  assert.deepEqual(validarNube(parcial), parcial);
+  assert.deepEqual(validarNube({ generado: 1 }), parcial);
+  const danado = validarNube({ ...nube, laboratorio: 'x', cambio: { usdpen: 0 } });
+  assert.equal(danado.laboratorio, null);
+  assert.equal(danado.cambio, null);
+  assert.deepEqual(danado.cripto, criptoNube);
+  for (const generado of [undefined, null, 0, -1, 1.5, '1', NaN]) assert.throws(() => validarNube({ ...nube, generado }), String(generado));
+  for (const raro of [null, [], 'x', 7]) assert.throws(() => validarNube(raro));
+});
+
+test('la llave solo se acepta con el formato de GitHub', () => {
+  const llave = 'github_pat_' + 'INVENTADA_0'.repeat(3);
+  assert.equal(validarLlave(`  ${llave}\n`), llave);
+  for (const mala of ['', 'github_pat_corta', 'ghp_' + 'a'.repeat(36), llave + ' x', llave + '-', 'github_pat_' + 'a'.repeat(301), null, 7]) {
+    assert.equal(validarLlave(mala), null, String(mala));
+  }
+});
+
+test('cripto, laboratorio y cambio salen de la nube y si no del panel; la disciplina, la de menos días', () => {
+  const panel = { cripto: 'cP', laboratorio: 'lP', cambio: 'xP', deposito: 'dP', disciplina: { dias: 2 } };
+  const nube = { cripto: 'cN', laboratorio: null, cambio: null, disciplina: { dias: 9 } };
+  const r = elegirFuentes(panel, nube);
+  assert.deepEqual(r.cripto, { fuente: 'nube', dato: 'cN' });
+  assert.deepEqual(r.laboratorio, { fuente: 'panel', dato: 'lP' });
+  assert.equal(r.cambio, 'xP');
+  assert.equal(r.deposito, 'dP');
+  assert.equal(r.disciplina.dias, 2);
+  assert.equal(elegirFuentes(panel, { disciplina: { dias: 0 } }).disciplina.dias, 0);
+  assert.deepEqual(elegirFuentes(null, nube), { cripto: r.cripto, laboratorio: null, cambio: null, deposito: null, disciplina: { dias: 9 } });
+  assert.deepEqual(elegirFuentes(undefined, undefined), { cripto: null, laboratorio: null, cambio: null, deposito: null, disciplina: null });
 });

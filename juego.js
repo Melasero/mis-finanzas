@@ -1,4 +1,6 @@
 // Arena: juego de trading con dinero FICTICIO. Lógica pura y precios públicos; aquí no existen órdenes reales.
+import { racha } from './gym.js';
+
 export const CAPITAL = 1000;
 export const COSTOS = { comision: 0.0025, deslizamiento: 0.0005 };
 // El rival: cruce de medias. Sus parámetros viven solo aquí.
@@ -108,6 +110,11 @@ export function crearMercado(pedirUrl = (...a) => fetch(...a), ahora = Date.now)
 }
 
 // ---------- el juego ----------
+const diaLocal = t => { const d = new Date(t); return new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate())).toISOString().slice(0, 10); };
+// Semanas seguidas jugando, con el mismo criterio que la racha de Entreno. Las ventas automáticas no cuentan.
+// shortcut: solo mira las últimas MAX_OPS operaciones; guardar las semanas aparte si alguna racha se queda corta.
+export const rachaArena = (j, hoy) => racha({ sesiones: j.ops.filter(o => o.motivo === 'tú').map(o => ({ fecha: diaLocal(o.t) })) }, hoy);
+
 export const nuevoJuego = ahora => ({ v: 1, inicio: ahora, efectivo: CAPITAL, posiciones: {}, ops: [], comisiones: 0, ventas: 0, ganadas: 0, pico: CAPITAL, caida: 0 });
 
 const nivel = n => n === null || positivo(n);

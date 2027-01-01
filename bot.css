@@ -127,3 +127,22 @@ button.principal.bot-parar { background: var(--rojo); border-color: var(--rojo);
 .bot-cripto .bot-lista p { margin: 2px 0 0; font-size: .85rem; }
 .bot-cripto .bot-manejo { margin: 12px 0 4px; }
 .bot-cripto-aviso { color: var(--mostaza); font-weight: 600; }
+
+/* La nube */
+.bot-abrir { display: flex; align-items: center; justify-content: center; text-decoration: none; }
+.bot-receta { margin: 12px 0; padding-left: 20px; }
+.bot-receta li { margin-bottom: 6px; }
+
+/* Laboratorio y tarjetas de «Mis bots» */
+.bot-lab { overflow-wrap: anywhere; }
+.bot-lab h3 { margin: 12px 0 4px; font-size: .95rem; }
+.lab-fila { flex-direction: column; align-items: stretch; gap: 2px; }
+.lab-menor { font-size: .8rem; }
+.bot .lab-textos { list-style: disc; padding-left: 18px; font-size: .9rem; }
+.lab-hoja { overflow-wrap: anywhere; }
+.lab-hoja dl { display: block; }
+.lab-hoja dd { margin: 0 0 10px; text-align: left; }
+.bot-excedente p { margin: 4px 0; }
+.bot .bot-rachas { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; text-align: center; }
+.bot-rachas li { display: flex; flex-direction: column; padding: 12px 4px; border-radius: 16px; background: var(--hoja); }
+.bot-rachas .suave { font-size: .75rem; }

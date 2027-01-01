@@ -5,7 +5,7 @@ export const TIPOS_DEUDA = ['tarjeta', 'prestamo', 'personal', 'tienda'];
 
 export const vacio = () => ({
   version: 1,
-  ajustes: { sueldo: 0, diaPago: 1, ahorroMensual: 0, limiteHormiga: 0, extraDeuda: 0, metodo: 'avalancha', ocultar: false },
+  ajustes: { sueldo: 0, diaPago: 1, ahorroMensual: 0, limiteHormiga: 0, extraDeuda: 0, metodo: 'avalancha', ocultar: false, metaEmergencia: null },
   gastosFijos: [], movimientos: [], deudas: [], pagos: [], metas: [], aportes: [],
   cuadre: null, creado: null, ultimaCopia: null, bienvenida: false,
 });
@@ -251,6 +251,16 @@ export function proximosPagos(estado, hoy) {
   }).sort((x, y) => x.dias - y.dias);
 }
 
+// Lo que sobra este mes para el depósito ficticio del bot: primero se completa el fondo de emergencia.
+// libre = null si falta elegir la meta de emergencia o el ingreso.
+export function excedenteBot(estado, hoy) {
+  const meta = estado.metas.find(m => m.id === estado.ajustes.metaEmergencia) ?? null;
+  const sinIngreso = !estado.ajustes.sueldo && !cuadreVigente(estado, hoy);
+  if (!meta || sinIngreso) return { meta, sinIngreso, falta: null, libre: null };
+  const falta = Math.max(0, meta.objetivo - saldoMeta(estado, meta.id));
+  return { meta, sinIngreso, falta, libre: Math.max(0, disponible(estado, hoy).disponible - falta) };
+}
+
 // "1,200" y "1.200" son mil doscientos; "12,50" y "12.50" son doce con cincuenta.
 export function parsearMonto(texto, { cero = false } = {}) {
   const t = String(texto).trim().replace(/^S\/\s*/i, '');
@@ -312,6 +322,9 @@ export function validar(x) {
     }, 'cuadre'),
     ...forma(x, { creado: o(fechaValida), ultimaCopia: o(fechaValida), bienvenida: bool }, 'datos'),
   };
+  const fondo = x.ajustes.metaEmergencia ?? null; // los datos y copias de antes no lo traen
+  exigir(o(id)(fondo), 'ajustes.metaEmergencia');
+  limpio.ajustes.metaEmergencia = fondo;
   for (const m of limpio.metas) exigir(saldoMeta(limpio, m.id) >= 0, 'meta en negativo');
   return limpio;
 }

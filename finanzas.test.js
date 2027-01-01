@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { vacio, ciclo, disponible, simular, hormiga, proximosPagos, parsearMonto, validar, efectoExtra,
-  repartoCuota, soloMinimos, dineroExtra, frecuentes, gastoPorDia, gastoPorCategoria, ritmo } from './finanzas.js';
+  repartoCuota, soloMinimos, dineroExtra, frecuentes, gastoPorDia, gastoPorCategoria, ritmo, excedenteBot } from './finanzas.js';
 
 const base = (extra = {}) => {
   const e = vacio();
@@ -257,4 +257,37 @@ test('historia de la deuda baja hasta cero', () => {
   const plan = simular([deuda('a', 100000, 25000)], 0, 'avalancha');
   assert.deepEqual(plan.historia, [100000, 75000, 50000, 25000, 0]);
   assert.equal(plan.historia.length, plan.meses + 1);
+});
+
+test('excedente para el bot: primero el fondo de emergencia; sin meta o sin ingreso no se calcula', () => {
+  const e = base({
+    metas: [{ id: 'm', nombre: 'Emergencia', objetivo: 100000 }],
+    aportes: [{ id: 'a', metaId: 'm', monto: 60000, fecha: '2026-11-01', creado: 0 }],
+  });
+  assert.equal(excedenteBot(e, '2026-12-22').libre, null); // sin meta elegida
+  e.ajustes.metaEmergencia = 'borrada';
+  assert.equal(excedenteBot(e, '2026-12-22').meta, null);
+  e.ajustes.metaEmergencia = 'm';
+  const x = excedenteBot(e, '2026-12-22');
+  assert.equal(x.falta, 40000);
+  assert.equal(x.libre, disponible(e, '2026-12-22').disponible - 40000);
+  e.metas[0].objetivo = 9e9;
+  assert.equal(excedenteBot(e, '2026-12-22').libre, 0);
+  e.ajustes.sueldo = 0;
+  assert.equal(excedenteBot(e, '2026-12-22').sinIngreso, true);
+  e.cuadre = { momento: 0, fecha: '2026-12-20', dinero: 500, fijosPagados: [], deudasPagadas: [] };
+  assert.equal(excedenteBot(e, '2026-12-22').sinIngreso, false);
+});
+
+test('meta de emergencia: los datos y copias de antes siguen valiendo y la copia la conserva', () => {
+  const viejo = base();
+  delete viejo.ajustes.metaEmergencia;
+  assert.equal(validar(viejo).ajustes.metaEmergencia, null);
+  const e = base();
+  e.ajustes.metaEmergencia = 'm';
+  assert.equal(validar(JSON.parse(JSON.stringify({ ...e, gym: {} }))).ajustes.metaEmergencia, 'm');
+  for (const malo of [7, '', {}]) {
+    e.ajustes.metaEmergencia = malo;
+    assert.throws(() => validar(e));
+  }
 });

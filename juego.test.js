@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
   CAPITAL, DUR, RIVAL, RETO, aciertos, aplicarPrecio, aplicarVelas, comprar, cotizarCompra, crearMercado, elegirReto, esperar,
-  leerPrecio, marcar, nuevoJuego, patrimonio, ponerNiveles, reto, rival, salida, validarJuego, velasBinance, velasCoinbase, vender, MONEDAS,
+  leerPrecio, marcar, nuevoJuego, patrimonio, ponerNiveles, reto, rival, salida, validarJuego, velasBinance, velasCoinbase, vender, MONEDAS, rachaArena,
 } from './juego.js';
 
 const T = Date.UTC(2026, 11, 31, 22); // cerca del cambio de año
@@ -276,5 +276,15 @@ test('la Arena no puede mandar órdenes ni el service worker guardar precios', (
   const sw = fuente('sw.js');
   assert.match(sw, /origin !== location\.origin\) return;/);
   for (const a of ['juego.js', 'juego-vista.js', 'juego.css']) assert.ok(sw.includes(`'${a}'`), a);
-  assert.match(fuente('index.html'), /connect-src 'self' http: https:\/\/data-api\.binance\.vision https:\/\/api\.exchange\.coinbase\.com"/);
+  assert.match(fuente('index.html'), /connect-src 'self' http: https:\/\/data-api\.binance\.vision https:\/\/api\.exchange\.coinbase\.com https:\/\/api\.github\.com"/);
+});
+
+test('racha de la Arena: semanas seguidas jugando; la semana en curso no corta y lo automático no cuenta', () => {
+  const op = (dia, motivo = 'tú') => ({ t: new Date(2026, 11, dia, 12).getTime(), motivo });
+  const j = ops => ({ ops });
+  assert.equal(rachaArena(nueva(), '2026-12-31'), 0);
+  assert.equal(rachaArena(j([op(15), op(22), op(29)]), '2026-12-31'), 3);
+  assert.equal(rachaArena(j([op(15), op(22)]), '2026-12-31'), 2); // esta semana aún no jugó
+  assert.equal(rachaArena(j([op(15)]), '2026-12-31'), 0);
+  assert.equal(rachaArena(j([op(22), op(29, 'baja')]), '2026-12-31'), 1);
 });

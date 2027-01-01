@@ -1,7 +1,7 @@
 import {
   vacio, validar, ciclo, disponible, simular, ordenar, hormiga, efectoExtra, proximosPagos,
   parsearMonto, saldoMeta, diasEntre, sumarDias, cuadreVigente, repartoCuota, soloMinimos,
-  dineroExtra, frecuentes, gastoPorDia, gastoPorCategoria, ritmo,
+  dineroExtra, frecuentes, gastoPorDia, gastoPorCategoria, ritmo, excedenteBot,
 } from './finanzas.js';
 import { leerArchivo, interpretar } from './importar.js';
 import { icono } from './iconos.js';
@@ -9,7 +9,8 @@ import { curva, anillo, barras } from './graficas.js';
 import { crearBot } from './bot-vista.js';
 import { crearJuego } from './juego-vista.js';
 import { crearGimnasio } from './gym-vista.js';
-import { validarGym } from './gym.js';
+import { validarGym, racha } from './gym.js';
+import { validarJuego, rachaArena } from './juego.js';
 
 const CLAVE = 'misfinanzas';
 // icono, nombre, ¿es hormiga por defecto?, color del círculo
@@ -1141,15 +1142,64 @@ const gym = crearGimnasio({
   anotarGasto: () => hojaMovimiento(null, 'gym'),
   chica, mostrar,
 });
+// ---------- tarjetas de «Mis bots»: salen de este celular, nada se envía al panel ----------
+function elegirFondo() {
+  const usar = id => { cerrarHoja(); cambiar(e => { e.ajustes.metaEmergencia = id; }); };
+  abrirHoja('Fondo de emergencia', estado.metas.length
+    ? [h('p', { class: 'suave' }, 'Elige la meta que no quieres tocar.'),
+      lista(estado.metas.map(m => fila({ ic: 'hucha', titulo: m.nombre, sub: `${soles(saldoMeta(estado, m.id))} de ${soles(m.objetivo)}`, alTocar: () => usar(m.id) })))]
+    : [h('p', {}, 'Primero crea una meta en Ahorro para tu fondo de emergencia.'),
+      boton('Ir a Ahorro', () => { cerrarHoja(); mostrar('finanzas'); ir('ahorro'); }, 'principal')]);
+}
+
+function tarjetaExcedente(cambio, deposito, hoy) {
+  const x = excedenteBot(estado, hoy);
+  const usd = x.libre !== null && cambio ? x.libre / 100 / cambio.usdpen : null;
+  return h('section', { class: 'bot-modulo bot-excedente' }, h('h2', {}, 'Excedente de este mes'),
+    x.libre !== null && [
+      h('p', { class: 'bot-cifra-media' }, soles(x.libre)),
+      usd !== null && h('p', {}, estado.ajustes.ocultar ? '≈ $ ••••' : `≈ $${usd.toFixed(2)}`),
+      deposito && h('p', {}, h('strong', {}, usd === null ? 'Falta el tipo de cambio para compararlo con el depósito.'
+        : `${usd >= deposito.usd ? 'Alcanza' : 'No alcanza'} para el depósito ficticio de $${deposito.usd} del día ${deposito.dia}.`)),
+      x.falta > 0 && h('p', { class: 'suave' }, `Primero se descuenta lo que le falta a «${x.meta.nombre}»: ${soles(x.falta)}.`),
+    ],
+    !x.meta && h('p', { class: 'suave' }, 'Elige qué meta es tu fondo de emergencia. Solo cuenta como excedente lo que sobre después de completarla.'),
+    x.sinIngreso && [h('p', { class: 'suave' }, 'Falta tu sueldo para calcularlo.'),
+      boton('Poner mi sueldo', () => { mostrar('finanzas'); if (listo()) { ir('ajustes'); hojaSueldo(); } }, 'enlace')],
+    boton(x.meta ? 'Cambiar fondo de emergencia' : 'Elegir fondo de emergencia', elegirFondo, 'enlace'),
+    h('p', { class: 'suave bot-nota' }, 'El depósito es ficticio: aquí no se mueve dinero.'));
+}
+
+function tarjetaRachas(disciplina, hoy) {
+  const entreno = gym.paraCopia(); // null si sus datos están dañados
+  let arena = 0;
+  try {
+    const crudo = localStorage.getItem('misfinanzas-juego');
+    if (crudo !== null) arena = rachaArena(validarJuego(JSON.parse(crudo)), hoy);
+  } catch { arena = null; } // memoria bloqueada o juego dañado
+  const cifraDe = (nombre, n, uno, varios) => h('li', {},
+    h('strong', { class: 'bot-cifra-media' }, n ?? '—'), h('span', {}, nombre), h('span', { class: 'suave' }, n === 1 ? uno : varios));
+  return h('section', { class: 'bot-modulo' }, h('h2', {}, 'Rachas'),
+    h('ul', { class: 'bot-rachas' },
+      cifraDe('Disciplina', disciplina?.dias, 'día sin tocar', 'días sin tocar'),
+      cifraDe('Entreno', entreno && racha(entreno, hoy), 'semana', 'semanas'),
+      cifraDe('Arena', arena, 'semana', 'semanas')),
+    h('p', { class: 'suave bot-nota' }, 'Depositar no rompe la disciplina; parar o reanudar un bot a mano sí.'));
+}
+
 const bot = crearBot({
   h, $, abrirHoja, cerrarHoja, toast, formulario, campo, plural, repintar: render, chica,
+  tarjetas: datos => {
+    const hoy = fechaHoy();
+    return [!danado && tarjetaExcedente(datos?.cambio, datos?.deposito, hoy), tarjetaRachas(datos?.disciplina, hoy)];
+  },
   // lo que abre el bot (mosaico, enlace del panel) siempre va a «Mis bots»
   mostrar: destino => { apartado = 'bots'; mostrar(destino); },
   oculto: () => estado.ajustes.ocultar,
   visible: () => (areaActual() === 'bot' ? (apartado === 'arena' ? null : 'bot') : listo() && seccion === 'finanzas' && vista === 'inicio' ? 'inicio' : null),
 });
 
-// El área Bot tiene tres apartados: los bots de inversión, el de cripto (ficticio) y la Arena, un juego.
+// El área Bot tiene cuatro apartados: los bots de inversión, el de cripto y el laboratorio (ficticios) y la Arena, un juego.
 let apartado = 'bots';
 const juego = crearJuego({ h, $, abrirHoja, cerrarHoja, toast, chica, visible: () => areaActual() === 'bot' && apartado === 'arena' });
 function cambiarApartado(destino) {
@@ -1161,10 +1211,10 @@ function cambiarApartado(destino) {
 }
 const vistaBot = () => [
   h('div', { class: 'pestanas segmento apartados', role: 'group', 'aria-label': 'Apartado' },
-    [['bots', 'Mis bots'], ['cripto', 'Cripto'], ['arena', 'Arena']].map(([id, rotulo]) => h('button', {
+    [['bots', 'Mis bots'], ['cripto', 'Cripto'], ['lab', 'Lab'], ['arena', 'Arena']].map(([id, rotulo]) => h('button', {
       type: 'button', 'aria-pressed': String(apartado === id), 'data-apartado': id, onclick: () => cambiarApartado(id),
     }, rotulo))),
-  apartado === 'arena' ? juego.vista() : apartado === 'cripto' ? bot.cripto() : bot.vista(),
+  apartado === 'arena' ? juego.vista() : apartado === 'cripto' ? bot.cripto() : apartado === 'lab' ? bot.lab() : bot.vista(),
 ];
 
 // ---------- pantalla ----------
